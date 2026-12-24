@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(msr_uwp_portable_checks LANGUAGES CXX)
+find_package(Threads REQUIRED)
+add_executable(msr-uwp-tests tests.cpp scanout.cpp pad.cpp frame_bridge.cpp runtime_api.cpp)
+target_compile_features(msr-uwp-tests PRIVATE cxx_std_17)
+target_link_libraries(msr-uwp-tests PRIVATE Threads::Threads)
+enable_testing()
+add_test(NAME portable COMMAND msr-uwp-tests)
