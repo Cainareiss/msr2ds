@@ -32,6 +32,8 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <CompileAsWinRT>false</CompileAsWinRT>
       <ExceptionHandling>Sync</ExceptionHandling>
       <AdditionalIncludeDirectories>$(WindowsSdkDir)Include\$(WindowsSDKVersion)cppwinrt;$(WindowsSdkDir)Include\$(WindowsTargetPlatformVersion)\cppwinrt;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WINAPI_FAMILY=WINAPI_FAMILY_APP;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -44,6 +46,7 @@
   <ItemGroup>
     <ClCompile Include="runtime_session.cpp" Condition="'$(MSRRuntimeLibrary)'!=''" />
     <ClCompile Include="app.cpp" /><ClCompile Include="scanout.cpp" />
+    <ClCompile Include="frontend.cpp" /><ClInclude Include="frontend.h" />
     <ClCompile Include="pad.cpp" /><ClCompile Include="runtime_api.cpp" /><ClCompile Include="frame_bridge.cpp" />
     <ClInclude Include="scanout.h" /><ClInclude Include="pad.h" /><ClInclude Include="frame_bridge.h" /><ClInclude Include="runtime_api.h" /><ClInclude Include="runtime_session.h" />
     <AppxManifest Include="Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>

@@ -2,20 +2,24 @@
 // UWP D3D12 host. Runtime startup is enabled when a UWP runtime library is supplied.
 #include <windows.h>
 #include <d3d12.h>
-#include <dxgi1_3.h>
+#include <dxgi1_4.h>
 #include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
 #include <winrt/Windows.ApplicationModel.Core.h>
 #include <winrt/Windows.Graphics.Display.h>
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.UI.Core.h>
 #include "frame_bridge.h"
+#include "frontend.h"
 #ifdef MSR_UWP_RUNTIME_LINKED
 #include "runtime_session.h"
 #include <winrt/Windows.Storage.h>
 #endif
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 using namespace winrt;
@@ -30,6 +34,15 @@ class Host : public implements<Host, IFrameworkView> {
     RuntimeSession runtime;
 #endif
     CoreWindow window{nullptr};
+    CoreDispatcher dispatcher{nullptr};
+    CoreApplicationView::Activated_revoker activated_event;
+    CoreApplication::Suspending_revoker suspending_event;
+    CoreApplication::Resuming_revoker resuming_event;
+    CoreWindow::SizeChanged_revoker size_event;
+    CoreWindow::VisibilityChanged_revoker visibility_event;
+    CoreWindow::Activated_revoker focus_event;
+    CoreWindow::Closed_revoker closed_event;
+    DisplayInformation::DpiChanged_revoker dpi_event;
     com_ptr<ID3D12Device> device;
     com_ptr<ID3D12CommandQueue> queue;
     com_ptr<ID3D12CommandAllocator> allocator;
@@ -42,17 +55,35 @@ class Host : public implements<Host, IFrameworkView> {
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     unsigned width = 0, height = 0;
     bool visible = true, closed = false, resize = true, active = false;
+    bool focused = true, suspended = false, gamepad_connected = false;
     std::vector<std::uint8_t> pixels;
 
+    void check_device() {
+        check_hresult(device->GetDeviceRemovedReason());
+        if (fence->GetCompletedValue() == std::numeric_limits<UINT64>::max())
+            throw_hresult(DXGI_ERROR_DEVICE_REMOVED);
+    }
+    void release_device() noexcept {
+        back[0] = nullptr; back[1] = nullptr; upload = nullptr; swap = nullptr;
+        commands = nullptr; allocator = nullptr; fence = nullptr;
+        queue = nullptr; device = nullptr;
+        fence_event.close(); fence_value = 0; resize = true;
+    }
     void wait_gpu() {
         if (!queue || !fence) return;
+        check_device();
         const UINT64 value = ++fence_value;
         check_hresult(queue->Signal(fence.get(), value));
         if (fence->GetCompletedValue() < value) {
             check_hresult(fence->SetEventOnCompletion(value, fence_event.get()));
-            if (WaitForSingleObjectEx(fence_event.get(), INFINITE, FALSE) != WAIT_OBJECT_0)
-                throw_last_error();
+            const DWORD result = WaitForSingleObjectEx(fence_event.get(), 5000, FALSE);
+            if (result == WAIT_FAILED) throw_last_error();
+            if (result != WAIT_OBJECT_0) {
+                check_device();
+                throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+            }
         }
+        check_device();
     }
     void create_device() {
         check_hresult(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_12_0,
@@ -141,21 +172,15 @@ class Host : public implements<Host, IFrameworkView> {
         check_hresult(commands->Close());
         ID3D12CommandList* list[] = {commands.get()};
         queue->ExecuteCommandLists(1, list);
-        const HRESULT hr = swap->Present(1, 0);
-        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
-            back[0] = nullptr; back[1] = nullptr; upload = nullptr; swap = nullptr;
-            commands = nullptr; allocator = nullptr; fence = nullptr; queue = nullptr; device = nullptr;
-            fence_event.close(); fence_value = 0; resize = true;
-            return;
-        }
-        check_hresult(hr);
+        check_hresult(swap->Present(1, 0));
         wait_gpu();
     }
 
     void poll() {
         platform::PadState p{};
         auto pads = Gamepad::Gamepads();
-        if (pads.Size()) {
+        gamepad_connected = pads.Size() != 0;
+        if (gamepad_connected && focused) {
             auto r = pads.GetAt(0).GetCurrentReading();
             auto has = [&](GamepadButtons b) { return (r.Buttons & b) == b; };
             if (has(GamepadButtons::A)) p.buttons |= platform::South;
@@ -184,53 +209,101 @@ class Host : public implements<Host, IFrameworkView> {
         poll();
         auto f = platform::latest_frame();
         const auto buttons = platform::latest_pad().buttons;
-        constexpr std::uint8_t colors[8][3] = {
-            {255,255,255},{255,255,0},{0,255,255},{0,255,0},
-            {255,0,255},{255,0,0},{0,0,255},{32,32,32}
-        };
-        for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
-            auto* d = pixels.data() + (std::size_t(y) * width + x) * 4;
-            // Fit the 3DS image to the display with black borders.
-            unsigned vw = f.width ? std::min(width, unsigned(std::uint64_t(height) * f.width / 240)) : width;
-            unsigned vh = f.width ? std::min(height, unsigned(std::uint64_t(width) * 240 / f.width)) : height;
-            vw = std::max(1u, vw); vh = std::max(1u, vh);
-            unsigned ox = (width - vw) / 2, oy = (height - vh) / 2;
-            if (f.width && f.rgba.size() == std::size_t(f.width) * 240 * 4) {
-                if (x >= ox && x < ox + vw && y >= oy && y < oy + vh) {
-                    auto* s = f.rgba.data() + (std::size_t(y - oy) * 240 / vh * f.width + std::size_t(x - ox) * f.width / vw) * 4;
-                    d[0] = s[2]; d[1] = s[1]; d[2] = s[0];
-                } else d[0] = d[1] = d[2] = 0;
-            } else {
-                auto& c = colors[std::min(7u, unsigned(std::uint64_t(x) * 8 / width))];
-                d[0] = c[2]; d[1] = c[1]; d[2] = c[0];
-                if (buttons && y > height * 9 / 10) d[0] = d[1] = d[2] = 255;
+        const bool has_frame = f.width && f.rgba.size() == std::size_t(f.width) * 240 * 4;
+        if (!has_frame) {
+            platform::FrontendState state{};
+            state.gamepad_connected = gamepad_connected;
+            state.buttons = buttons;
 #ifdef MSR_UWP_RUNTIME_LINKED
-                if (runtime.status() < 0 && y > height * 9 / 10) { d[0] = 0; d[1] = 0; d[2] = 255; }
+            state.runtime_linked = true;
+            state.runtime_status = runtime.status();
 #endif
+            platform::render_frontend(width, height, pixels, state);
+        } else {
+            // Compute the fitted rectangle once per frame, then convert RGBA to BGRA.
+            const unsigned vw = std::max(1u, std::min(width,
+                unsigned(std::uint64_t(height) * f.width / 240)));
+            const unsigned vh = std::max(1u, std::min(height,
+                unsigned(std::uint64_t(width) * 240 / f.width)));
+            const unsigned ox = (width - vw) / 2, oy = (height - vh) / 2;
+            for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
+                auto* d = pixels.data() + (std::size_t(y) * width + x) * 4;
+                if (x >= ox && x < ox + vw && y >= oy && y < oy + vh) {
+                    auto* source = f.rgba.data() + (std::size_t(y - oy) * 240 / vh * f.width +
+                        std::size_t(x - ox) * f.width / vw) * 4;
+                    d[0] = source[2]; d[1] = source[1]; d[2] = source[0];
+                } else d[0] = d[1] = d[2] = 0;
+#ifdef MSR_UWP_RUNTIME_LINKED
+                if (runtime.status() < 0 && y >= height - std::min(height, 8u)) {
+                    d[0] = 0; d[1] = 0; d[2] = 255;
+                }
+#endif
+                d[3] = 255;
             }
-            d[3] = 255;
         }
         present_pixels();
     }
 public:
     void Initialize(CoreApplicationView const& view) {
-        view.Activated([this](auto const&, auto const&) { active = true; if (window) window.Activate(); });
-        CoreApplication::Suspending([this](auto const&, auto const& args) {
-            platform::set_pad({});
-            wait_gpu();
+        auto weak = get_weak();
+        activated_event = view.Activated(auto_revoke, [weak](auto const&, auto const&) {
+            if (auto self = weak.get()) {
+                self->active = true;
+                if (self->window) self->window.Activate();
+            }
+        });
+        suspending_event = CoreApplication::Suspending(auto_revoke, [weak](auto const&, auto const&) {
+            if (auto self = weak.get()) {
+                self->suspended = true;
+                platform::set_pad({});
+                // Keep GPU resources alive. Suspension must not block the UI on a fence.
+            }
+        });
+        resuming_event = CoreApplication::Resuming(auto_revoke, [weak](auto const&, auto const&) {
+            if (auto self = weak.get()) {
+                // Resuming can arrive off the UI thread; marshal all host state changes.
+                if (self->dispatcher) self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak] {
+                    if (auto host = weak.get()) {
+                        host->suspended = false;
+                        host->resize = true;
+                    }
+                });
+            }
         });
     }
     void SetWindow(CoreWindow const& w) {
         window = w;
-        w.SizeChanged([this](auto const&, auto const&) { resize = true; });
-        w.VisibilityChanged([this](auto const&, auto const& a) { visible = a.Visible(); if (!visible) platform::set_pad({}); });
-        w.Closed([this](auto const&, auto const&) {
-            closed = true;
-#ifdef MSR_UWP_RUNTIME_LINKED
-            runtime.stop();
-#endif
+        dispatcher = w.Dispatcher();
+        visible = w.Visible();
+        auto weak = get_weak();
+        size_event = w.SizeChanged(auto_revoke, [weak](auto const&, auto const&) {
+            if (auto self = weak.get()) self->resize = true;
         });
-        DisplayInformation::GetForCurrentView().DpiChanged([this](auto const&, auto const&) { resize = true; });
+        visibility_event = w.VisibilityChanged(auto_revoke, [weak](auto const&, auto const& a) {
+            if (auto self = weak.get()) {
+                self->visible = a.Visible();
+                if (!self->visible) platform::set_pad({});
+            }
+        });
+        focus_event = w.Activated(auto_revoke, [weak](auto const&, auto const& a) {
+            if (auto self = weak.get()) {
+                self->focused = a.WindowActivationState() != CoreWindowActivationState::Deactivated;
+                if (!self->focused) platform::set_pad({});
+            }
+        });
+        closed_event = w.Closed(auto_revoke, [weak](auto const&, auto const&) {
+            if (auto self = weak.get()) {
+                self->closed = true;
+                platform::set_pad({});
+#ifdef MSR_UWP_RUNTIME_LINKED
+                self->runtime.stop();
+#endif
+            }
+        });
+        dpi_event = DisplayInformation::GetForCurrentView().DpiChanged(auto_revoke,
+            [weak](auto const&, auto const&) {
+                if (auto self = weak.get()) self->resize = true;
+            });
     }
     void Load(hstring const&) {
 #ifdef MSR_UWP_RUNTIME_LINKED
@@ -240,17 +313,34 @@ public:
     }
     void Run() {
         while (!closed) {
-            if (visible && active) {
-                window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
-                if (!closed && visible) draw();
-            } else window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
+            if (visible && active && !suspended) {
+                dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                if (!closed && visible && !suspended) {
+                    try { draw(); }
+                    catch (hresult_error const& error) {
+                        // Removal can also surface in resize, Map, Reset, or a fence wait.
+                        const HRESULT hr = error.code();
+                        if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+                            (device && FAILED(device->GetDeviceRemovedReason()))) {
+                            release_device();
+                        } else throw;
+                    }
+                }
+            } else dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
         }
     }
     void Uninitialize() {
+        activated_event.revoke(); suspending_event.revoke(); resuming_event.revoke();
+        size_event.revoke(); visibility_event.revoke(); focus_event.revoke();
+        closed_event.revoke(); dpi_event.revoke();
         platform::set_pad({});
 #ifdef MSR_UWP_RUNTIME_LINKED
         runtime.stop();
 #endif
+        try { wait_gpu(); } catch (hresult_error const&) {
+            OutputDebugStringW(L"MSR UWP: GPU did not drain during shutdown.\n");
+        }
+        release_device();
     }
 };
 class App : public implements<App, IFrameworkViewSource> {
@@ -258,6 +348,12 @@ public:
     IFrameworkView CreateView() { return make<Host>(); }
 };
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    init_apartment(apartment_type::multi_threaded);
-    CoreApplication::Run(make<App>());
+    try {
+        init_apartment(apartment_type::multi_threaded);
+        CoreApplication::Run(make<App>());
+        return 0;
+    } catch (hresult_error const& error) {
+        OutputDebugStringW(error.message().c_str());
+        return static_cast<int>(error.code());
+    }
 }

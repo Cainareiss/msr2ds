@@ -4,12 +4,17 @@
 #include <memory>
 #include <string>
 
-// One runtime invocation per app session. The upstream kernel owns worker
-// threads and cannot currently be restarted safely in the same process.
+// One runtime invocation per process. The upstream kernel owns worker threads
+// that outlive main, so a completed session must not reset/restart the bridge.
 class RuntimeSession {
     std::shared_ptr<std::atomic<int>> status_ = std::make_shared<std::atomic<int>>(0);
     bool started_ = false;
 public:
+    RuntimeSession() = default;
+    RuntimeSession(const RuntimeSession&) = delete;
+    RuntimeSession& operator=(const RuntimeSession&) = delete;
+    RuntimeSession(RuntimeSession&&) = delete;
+    RuntimeSession& operator=(RuntimeSession&&) = delete;
     void start(const std::string& local_folder);
     void stop();
     int status() const { return status_->load(); } // 0 idle, 1 running, 2 done, -1 failed
