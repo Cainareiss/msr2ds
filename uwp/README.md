@@ -1,54 +1,90 @@
 # MSR UWP / Xbox — runtime integration
 
-The experimental host uses Direct3D 12. The runtime now has a headless software-PICA backend that publishes the top LCD scanout to the host, consumes Xbox HID snapshots, and handles trigger press/release events. The original desktop backend remains the default.
+This experimental port uses **Direct3D 12 only** for UWP presentation. The host receives CPU-rendered PICA scanout through a frame bridge and supplies Xbox controller snapshots to the runtime. The upstream desktop build remains the default when `MSR_UWP_BRIDGE` is off.
 
-## Status
+## Current behavior
 
-The portable bridge and headless backend contract tests pass. A full runtime build, Windows UWP packaging and physical Xbox execution remain unverified. The host defaults to its color-bar preview. Runtime startup is available when a separately built UWP-compatible runtime library is supplied.
+Without a linked runtime, the host displays a diagnostic screen with the platform, runtime and controller status. With a runtime library linked, it distinguishes waiting for the first valid frame, a failed session and a completed session. Linking a library or displaying this screen does not establish that the game has booted.
 
-The UWP graphics host uploads the CPU scanout through a D3D12 command queue and fence. This stage presents the raw top screen at 400 × 240. The original widescreen compositor, bottom screen, touch UI, GPU PICA acceleration, audio adaptation and complete suspend/resume support remain to be integrated.
+![Offscreen capture of the diagnostic frontend](docs/frontend.png)
 
-## Runtime build
+**Image provenance:** `docs/frontend.png` is an offscreen capture of `frontend.cpp`, made with the shared CPU renderer used by the host. It is not a screenshot of a running UWP app, an Xbox, a Direct3D 12 presentation test or a running game. `capture_frontend.cpp` renders the same default screen to a PPM file without starting the runtime.
 
-Use the upstream native build dependencies and a 64-bit toolchain. For a desktop headless diagnostic build
+When the runtime publishes a valid frame, the host uploads it through a D3D12 command queue, resource transitions and a fence. Presentation currently shows the raw top LCD at **400 × 240**, fitted to the window. The bottom LCD is decoded and passed to the compositor to update menu/HUD classification, input mapping and trigger-related state. Its pixels and the compositor's quads are **not rendered** by the host. Widescreen composition, bottom-screen presentation and a touch UI remain unfinished.
 
-```sh
-cmake -S native -B build-uwp-bridge -G Ninja -DMSR_UWP_BRIDGE=ON -DMSR_OPENGL=OFF
-cmake --build build-uwp-bridge
-```
+## Software runtime build
 
-The executable accepts the upstream arguments, including `--play --dump <file> --module <file>`. A valid, matching recompiled module and the player's own decrypted game file are required. The desktop diagnostic has no window and publishes frames inside its own process. It still uses upstream build dependencies, including SDL and Vulkan headers.
+`MSR_UWP_BRIDGE=ON` selects the software PICA pipeline and headless scanout adapter. It excludes the Vulkan and OpenGL renderers, shader generator/compiler steps, ImGui Vulkan backend, Vulkan queue/renderpass helpers and desktop launcher. Transfer hooks retain the existing CPU copy paths. The shared settings/overlay logic remains available without a graphics backend.
 
-For a static runtime library add `-DMSR_UWP_RUNTIME_LIBRARY=ON`. A WindowsStore toolchain additionally selects the packaged-module loader. The runtime must be ported and compiled against UWP-compatible versions of its dependencies before it can link into the UWP project. The existing desktop build is insufficient for that purpose. In particular, upstream POSIX threading and atomics, filesystem paths, audio, process APIs and Windows desktop calls still need adaptation.
+Vulkan **headers** remain a compile-time dependency because shared interfaces still declare Vulkan types. This configuration does not require linking the Vulkan loader or a Vulkan graphics driver. When built through `MSR_SDL3_SOURCE`, SDL's render/GPU backends are disabled, including its Direct3D 11 backend; the UWP host owns Direct3D 12 presentation.
 
-## UWP host
-
-Open `MSR-UWP.vcxproj` in Visual Studio with the UWP C++ tools, Windows SDK and C++/WinRT headers. Select x64. The default build shows color bars and controller input.
-
-Once a compatible static runtime and its dependencies have been built, set the MSBuild properties `MSRRuntimeLibrary` and `MSRRuntimeDependencies` to the library path and its semicolon-separated link dependencies. Optionally set `MSRGameModule` to the locally generated, matching `msr_aot.dll` to include it in the development package. The host then starts the runtime on a worker thread with `game.cci` and `settings.ini` in the app's local folder. A red strip indicates a failed runtime exit. File import and diagnostic UI remain pending.
-
-The packaged loader accepts only `msr_aot.dll` from the package. The game module must match the dump and runtime hashes. Keep game data and generated code private. No game data or signing key is included in this repository. Configure a development signing certificate matching the manifest publisher before deploying. Xbox deployment and module loading require physical-device verification.
-
-## Checks
-
-From the repository root, on a system with C and C++17 compilers
+For a desktop headless diagnostic build, use a 64-bit GCC/Clang toolchain, CMake, SDL3, Vulkan headers, zstd and the other upstream native dependencies:
 
 ```sh
-sh uwp/test_headless.sh
-g++ -std=c++17 -Wall -Wextra -Werror -pthread uwp/scanout.cpp uwp/pad.cpp uwp/frame_bridge.cpp uwp/runtime_api.cpp uwp/tests.cpp -o /tmp/msr-uwp-tests
-/tmp/msr-uwp-tests
-g++ -std=c++17 -Wall -Wextra -Werror -pthread uwp/session_tests.cpp uwp/runtime_session.cpp uwp/runtime_api.cpp uwp/frame_bridge.cpp uwp/scanout.cpp uwp/pad.cpp -o /tmp/msr-uwp-session-tests
-/tmp/msr-uwp-session-tests
+cmake -S native -B build-uwp-bridge -G Ninja \
+  -DMSR_UWP_BRIDGE=ON \
+  -DMSR_SDL3_SOURCE=/path/to/SDL3
+cmake --build build-uwp-bridge --target msr-native
+python3 uwp/check_headless_runtime.py build-uwp-bridge/msr-native
 ```
 
-The headless contract test uses a minimal Vulkan type header and mocked runtime callbacks. The other tests exercise scanout bounds, controller mapping, frame exchange and session invocation. These checks do not boot the game.
+The executable accepts upstream arguments such as `--play --dump <file> --module <file>`, plus `--user-dir <writable-root>`. It has no window and publishes frames inside its own process. Loading a game requires the player's own decrypted game dump and a matching recompiled module. The check script needs neither: it checks ELF graphics imports and argument error paths.
 
-## Remaining work
+`-DMSR_UWP_RUNTIME_LIBRARY=ON` creates a static library target. A WindowsStore toolchain additionally selects the packaged-module loader. **A Linux archive or a desktop Windows library is not a UWP-compatible runtime library.** The runtime and its dependencies still need to be ported, compiled and linked for the host's x64 UWP ABI.
 
-1. Build the entire runtime with a UWP-compatible toolchain and dependencies.
-2. Adapt writable paths to app local storage and add user-file import.
-3. Validate packaged AOT loading and game boot on Windows UWP and Xbox.
-4. Integrate audio, the single-screen compositor, menu navigation and save handling.
-5. Implement device-loss handling and reliable suspend/resume for runtime workers.
+## UWP host and files
+
+Open `MSR-UWP.vcxproj` in Visual Studio with the UWP C++ tools, Windows SDK and C++/WinRT headers, and select x64. The default build contains the diagnostic frontend. It does not contain the game runtime or game data.
+
+After building a compatible runtime, set `MSRRuntimeLibrary` to its static library and `MSRRuntimeDependencies` to its semicolon-separated link dependencies. Set `MSRGameModule` to the locally generated, matching `msr_aot.dll` to include that module in the development package. Do not substitute the CI link-probe library for the real runtime.
+
+The host starts one runtime session per process on a worker thread. It passes the following locations, where `LocalFolder` is `ApplicationData.Current.LocalFolder`:
+
+| Purpose | Location |
+| --- | --- |
+| Game dump | `LocalFolder/game.cci` |
+| Writable user root | `LocalFolder/user` |
+| Settings | `LocalFolder/user/msr/settings.ini` |
+| Logs | `LocalFolder/user/logs` |
+| Native saves | `LocalFolder/user/native-save` |
+| Remembered dump path | `LocalFolder/user/msr/game-path.txt` |
+| AOT module | Package file `msr_aot.dll` |
+
+The packaged runtime requires an absolute `--user-dir`; the host supplies it. Core settings, log, save and mod-root paths are derived from that directory. The remaining upstream platform services still require a UWP audit. An in-app file importer is not implemented yet.
+
+The packaged loader accepts only `msr_aot.dll` from the package and retains the dump/runtime compatibility checks. No game data, generated game module or signing key is included in the repository. Configure a development signing certificate matching the manifest publisher before deployment. Packaging, installation, module loading and physical Xbox behavior require separate verification.
+
+Host lifecycle handling clears stale controller state and handles visibility/focus changes. Closing requests runtime cancellation, and a process-wide latch prevents a second session from resetting bridge state while old workers could still exist. This is not a complete guest-worker shutdown, suspend/resume or device-loss recovery implementation.
+
+## Verification
+
+The workflow in [`.github/workflows/uwp-port.yml`](../.github/workflows/uwp-port.yml) separates three kinds of evidence. Consult the result and logs of the relevant commit's run; the table describes coverage, not a claim that a particular run passed.
+
+| Job | Coverage | Does not establish |
+| --- | --- | --- |
+| `portable` | Scanout bounds, HID/frame exchange, paths, session invocation/lifetime, frontend rendering and headless-backend contracts; offscreen frontend artifact | Windows/UWP ABI, D3D12 execution or game boot |
+| `windows-host` | Compiles the actual x64 UWP/D3D12 host and the optional-runtime link path | A compiled real runtime, installed/signed package or Xbox execution |
+| `headless-runtime` | Builds and links the complete software runtime on Linux, checks for graphics-driver imports and exercises argument error paths | UWP compatibility, game loading, audio playback or gameplay |
+
+The Windows **runtime-link probe** implements only `msr_uwp_game_main` returning an error. Its purpose is to compile and link `runtime_session.cpp` and the `MSRRuntimeLibrary` configuration with separate intermediates. It does not implement, simulate or execute the game runtime, and its output is not a distributable game build.
+
+Portable checks can also be run locally:
+
+```sh
+cmake -S uwp -B build-portable -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-portable
+ctest --test-dir build-portable --output-on-failure
+build-portable/msr-uwp-capture frontend.ppm
+```
+
+The headless contract test compiles the actual adapter with a minimal Vulkan type header and mocked runtime callbacks. Session tests substitute the runtime entry point. These tests deliberately require no game assets.
+
+## Remaining integration work
+
+1. Replace or isolate the remaining SDL3 facilities: official SDL3 does not support WinRT/UWP. Audio/input/event services still use its API.
+2. Port pthread/POSIX synchronization, timing, GNU atomics/TLS and desktop process/filesystem calls; validate the guest's 4 GiB memory strategy in AppContainer.
+3. Produce and link the real runtime and generated module with a compatible x64 UWP toolchain/ABI, then verify package loading and game boot on Windows and Xbox.
+4. Adapt audio, complete bottom-screen/widescreen composition and touch/menu input, and validate saves with actual game execution.
+5. Implement coordinated worker shutdown, runtime suspend/resume and D3D12 device-loss recovery; verify these on hardware.
 
 Upstream licenses remain applicable. See `native/LICENSE` and `license.txt`.
