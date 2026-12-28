@@ -97,7 +97,6 @@ double video_display_hz(void) { return 60.0; }
 int video_vblank_timing(double *period, double *vblank) { (void)period; (void)vblank; return 0; }
 int video_stereo(void) { return 0; }
 int video_split_possible(void) { return 0; }
-void video_split_changed(int on) { (void)on; }
 void video_split_release(void) {}
 int video_bottom_display(void) { return 0; }
 void video_bottom_leased(int on) { (void)on; }
