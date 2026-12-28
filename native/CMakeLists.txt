@@ -22,6 +22,20 @@ set(MSR_REPORT_CLIENT_ID "Iv23li7RlomfomIysbBr" CACHE STRING "GitHub App client 
 set(MSR_NETDEPS "" CACHE STRING "tools/build_netdeps.sh's prefix: online co-op (empty: left out)")
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
+option(MSR_UWP_BRIDGE "Build the headless software runtime with the UWP frame/input bridge" OFF)
+option(MSR_UWP_RUNTIME_LIBRARY "Build the bridge runtime as a static library for a UWP host" OFF)
+if(MSR_UWP_RUNTIME_LIBRARY AND NOT MSR_UWP_BRIDGE)
+    message(FATAL_ERROR "MSR_UWP_RUNTIME_LIBRARY requires MSR_UWP_BRIDGE")
+endif()
+if(MSR_UWP_BRIDGE)
+    if(ANDROID OR CMAKE_SIZEOF_VOID_P LESS 8)
+        message(FATAL_ERROR "MSR_UWP_BRIDGE requires a 64-bit desktop toolchain for this stage")
+    endif()
+    set(MSR_VIDEO_SOURCE ../uwp/video_headless.c)
+else()
+    set(MSR_VIDEO_SOURCE runtime/video.c)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -51,6 +65,18 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)   # inside the main buil
 endif()
 
 find_package(Threads REQUIRED)
+if(MSR_UWP_BRIDGE)
+    # Shared overlay declarations still name Vulkan types, but this target has
+    # no Vulkan loader, renderer, shader compiler, or backend implementation.
+    find_path(MSR_VULKAN_HEADERS_INCLUDE vulkan/vulkan.h
+        HINTS "$ENV{VULKAN_SDK}" PATH_SUFFIXES include Include)
+    if(NOT MSR_VULKAN_HEADERS_INCLUDE)
+        message(FATAL_ERROR "The bridge needs Vulkan headers for shared types (no loader required)")
+    endif()
+    add_library(msr_vulkan_headers INTERFACE)
+    target_include_directories(msr_vulkan_headers INTERFACE ${MSR_VULKAN_HEADERS_INCLUDE})
+    set(MSR_VULKAN_LIB msr_vulkan_headers)
+else()
 find_package(Vulkan REQUIRED)
 # Windows (MinGW): vulkan-1.dll delay-loaded, loaded at the first Vulkan call instead of when the program starts. A PC
 # whose graphics have no Vulkan driver often has no vulkan-1.dll at all (Intel HD 4600, #57), and Windows then refused to
@@ -78,6 +104,7 @@ if (WIN32 AND MINGW)
     target_link_libraries(msr_vulkan_delay INTERFACE Vulkan::Headers ${CMAKE_CURRENT_BINARY_DIR}/libvulkan-1-delay.a delayimp)
     set(MSR_VULKAN_LIB msr_vulkan_delay)
 endif()
+endif() # NOT MSR_UWP_BRIDGE
 # The Android app: Vulkan through volk (externals/volk), every Vulkan function a pointer loaded at run time (runtime/vk_load.c),
 # from the system's libvulkan.so or from a GPU driver the player installed (libadrenotools, below). Elsewhere linked as above;
 # -DMSR_VOLK=ON takes the Android app's way on a PC (a check of it where the game can be run).
@@ -87,6 +114,9 @@ else()
     set(MSR_VOLK_DEFAULT OFF)
 endif()
 option(MSR_VOLK "Vulkan's functions loaded at run time (volk), not linked" ${MSR_VOLK_DEFAULT})
+if(MSR_UWP_BRIDGE)
+    set(MSR_VOLK OFF)
+endif()
 if (MSR_VOLK)
     set(MSR_VULKAN_LIB Vulkan::Headers)
 endif()
@@ -97,6 +127,18 @@ if (ANDROID AND NOT MSR_SDL3_SOURCE)
     message(FATAL_ERROR "msr-native: the Android app needs MSR_SDL3_SOURCE (SDL 3's source; its Java side is the app's)")
 endif()
 if (MSR_SDL3_SOURCE AND NOT TARGET SDL3::SDL3)
+    if(MSR_UWP_BRIDGE)
+        # SDL supplies platform services only. Presentation belongs to the
+        # host; do not compile SDL's OpenGL/Vulkan/Direct3D renderers.
+        set(SDL_RENDER OFF CACHE BOOL "No SDL renderer in the bridge" FORCE)
+        set(SDL_GPU OFF CACHE BOOL "No SDL GPU renderer in the bridge" FORCE)
+        set(SDL_OPENGL OFF CACHE BOOL "No SDL OpenGL in the bridge" FORCE)
+        set(SDL_OPENGLES OFF CACHE BOOL "No SDL OpenGL ES in the bridge" FORCE)
+        set(SDL_VULKAN OFF CACHE BOOL "No SDL Vulkan in the bridge" FORCE)
+        set(SDL_RENDER_D3D OFF CACHE BOOL "No Direct3D 9 renderer" FORCE)
+        set(SDL_RENDER_D3D11 OFF CACHE BOOL "No Direct3D 11 renderer" FORCE)
+        set(SDL_RENDER_D3D12 OFF CACHE BOOL "The host owns Direct3D 12" FORCE)
+    endif()
     if (ANDROID)   # libSDL3.so beside the program's libmain.so, as SDL's Java side (SDLActivity) loads them
         set(SDL_SHARED ON CACHE BOOL "" FORCE)
         set(SDL_STATIC OFF CACHE BOOL "" FORCE)
@@ -113,6 +155,8 @@ endif()
 if (NOT TARGET SDL3::SDL3)
     find_package(SDL3 REQUIRED)
 endif()
+set(SHO ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+if(NOT MSR_UWP_BRIDGE)
 if (ANDROID AND NOT GLSLC)   # the Android app: the NDK's own (shader-tools/<host>/glslc)
     file(GLOB MSR_NDK_GLSLC ${ANDROID_NDK}/shader-tools/*/glslc ${ANDROID_NDK}/shader-tools/*/glslc.exe)
     if (MSR_NDK_GLSLC)
@@ -167,14 +211,19 @@ foreach(sh present.vert present.frag fsr_easu.frag fsr_rcas.frag msr.vert msr.fr
   msr_shader(${sh}.inc ${sh} vulkan1.1)
 endforeach()
 
+endif() # NOT MSR_UWP_BRIDGE
+
 # OpenGL 3.3 (runtime/video_gl.c, pica_gl.c, gl_load.c): presentation and the PICA renderer where Vulkan has no 1.3 device
 # (--renderer=auto, or opengl), with the shaders as GLSL text (cmake/glsl2inc.cmake) the driver compiles. Windows and Linux.
-if (WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID))
+if (NOT MSR_UWP_BRIDGE AND (WIN32 OR (UNIX AND NOT APPLE AND NOT ANDROID)))
     set(MSR_OPENGL_DEFAULT ON)
 else()
     set(MSR_OPENGL_DEFAULT OFF)
 endif()
 option(MSR_OPENGL "OpenGL presentation as well as Vulkan's" ${MSR_OPENGL_DEFAULT})
+if(MSR_UWP_BRIDGE)
+    set(MSR_OPENGL OFF)
+endif()
 set(MSR_GL_SOURCES "")
 if (MSR_OPENGL)
     foreach(sh present.vert present.frag msr.vert msr.frag fsr_easu.frag fsr_rcas.frag pica.vert pica.frag pica_vs.vert)
@@ -187,38 +236,32 @@ if (MSR_OPENGL)
     list(APPEND MSR_GL_SOURCES runtime/video_gl.c runtime/gl_load.c runtime/pica_gl.c)
 endif()
 
-option(MSR_UWP_BRIDGE "Build the headless software runtime with the UWP frame/input bridge" OFF)
-option(MSR_UWP_RUNTIME_LIBRARY "Build the bridge runtime as a static library for a UWP host" OFF)
-if(MSR_UWP_RUNTIME_LIBRARY AND NOT MSR_UWP_BRIDGE)
-    message(FATAL_ERROR "MSR_UWP_RUNTIME_LIBRARY requires MSR_UWP_BRIDGE")
-endif()
-if(MSR_UWP_BRIDGE)
-    if(ANDROID OR CMAKE_SIZEOF_VOID_P LESS 8)
-        message(FATAL_ERROR "MSR_UWP_BRIDGE requires a 64-bit desktop toolchain for this stage")
-    endif()
-    set(MSR_VIDEO_SOURCE ../uwp/video_headless.c)
-else()
-    set(MSR_VIDEO_SOURCE runtime/video.c)
-endif()
 
 set(MSR_NATIVE_SOURCES
   runtime/main.c runtime/kernel.c runtime/services.c runtime/fs.c runtime/dump.c runtime/gsp.c runtime/pica.c ${MSR_VIDEO_SOURCE}
-  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/pica_vk.c runtime/pica_vsgen.c runtime/runtime.c
-  runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c runtime/tex_budget.c
+  runtime/dsp.c runtime/pica_sw.c runtime/input.c runtime/runtime.c
+  runtime/stubs.c runtime/interp.c runtime/interp_full.c runtime/dispatch.cpp runtime/state.c runtime/state_saves.cpp runtime/tex_budget.c
   runtime/log.c runtime/release.c runtime/soc.c
-  runtime/msr/settings.cpp runtime/msr/patches.cpp runtime/msr/compositor.cpp runtime/msr/cheats.cpp runtime/msr/coop.cpp runtime/msr/coop_game.cpp runtime/msr/coop_partner.cpp runtime/msr/coop_progress.cpp runtime/msr/coop_fight.cpp runtime/msr/coop_foes.cpp runtime/msr/coop_bolts.cpp runtime/msr/coop_looks.cpp runtime/msr/coop_net.cpp runtime/msr/local_coop.cpp runtime/split_view.c runtime/netrelay.cpp runtime/msr/coop_menu.cpp runtime/msr/gui_assets.cpp runtime/msr/gui_tree.cpp runtime/msr/camera_fov.cpp runtime/msr/room_fog.cpp runtime/msr/suit_colors.cpp runtime/msr/draw_lists.cpp runtime/msr/minimap.cpp runtime/msr/glyphs.cpp
+  runtime/msr/settings.cpp runtime/msr/patches.cpp runtime/msr/compositor.cpp runtime/msr/cheats.cpp runtime/msr/coop.cpp runtime/msr/coop_game.cpp runtime/msr/coop_partner.cpp runtime/msr/coop_progress.cpp runtime/msr/coop_fight.cpp runtime/msr/coop_foes.cpp runtime/msr/coop_bolts.cpp runtime/msr/coop_looks.cpp runtime/msr/coop_net.cpp runtime/msr/local_coop.cpp runtime/netrelay.cpp runtime/msr/coop_menu.cpp runtime/msr/gui_assets.cpp runtime/msr/gui_tree.cpp runtime/msr/camera_fov.cpp runtime/msr/room_fog.cpp runtime/msr/suit_colors.cpp runtime/msr/draw_lists.cpp runtime/msr/minimap.cpp runtime/msr/glyphs.cpp
   runtime/msr/textures.cpp runtime/msr/touch_controls.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../src/common/cityhash.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/msr/touch_nav.cpp
   runtime/msr/ini.cpp runtime/msr/user_move.cpp runtime/msr/mods.cpp runtime/msr/patch.cpp runtime/msr/layered_fs.cpp runtime/msr/overlay_host.cpp
   runtime/msr/music.cpp runtime/msr/music_decoders.c
-  runtime/msr/launcher.cpp runtime/msr/discord.cpp
+  runtime/msr/discord.cpp
   runtime/msr/save_sync.cpp runtime/recomp_saves/recomp_saves_client.cpp runtime/recomp_saves/recomp_saves_sync.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/msr/overlay.cpp
+  ${MSR_GL_SOURCES})
+if(MSR_UWP_BRIDGE)
+    list(APPEND MSR_NATIVE_SOURCES ../uwp/pica_software_only.c ../uwp/launcher_headless.c)
+else()
+    list(APPEND MSR_NATIVE_SOURCES runtime/pica_vk.c runtime/pica_vsgen.c
+        runtime/vk_push.c runtime/vk_rp.c runtime/vk_diag.c runtime/split_view.c runtime/msr/launcher.cpp
   ${SHO}/pica.vert.inc ${SHO}/pica_vs.vert.inc ${SHO}/pica.frag.inc
   ${SHO}/present.vert.inc ${SHO}/present.frag.inc
   ${SHO}/fsr_easu.frag.inc ${SHO}/fsr_rcas.frag.inc ${SHO}/pica_nd.frag.inc ${SHO}/msr.vert.inc ${SHO}/msr.frag.inc
   ${SHO}/hdr.frag.inc ${SHO}/pica.vert.11.inc ${SHO}/pica_vs.vert.11.inc ${SHO}/pica.frag.11.inc ${SHO}/pica_nd.frag.11.inc ${SHO}/pica_simple.frag.inc
-  ${MSR_GL_SOURCES})
+)
+endif()
 if (ANDROID)
     # The Android app (native/android): this program as libmain.so, which SDL's Java side loads and runs (SDL_main);
     # runtime/android.c is what it asks of the app's Java side (MsrActivity)
@@ -260,7 +303,7 @@ if (MSR_VOLK)
     target_include_directories(msr-native PRIVATE ${MSR_VOLK_DIR})
     target_compile_definitions(msr-native PRIVATE MSR_VOLK VK_NO_PROTOTYPES MSR_VK13_FROM_DEVICE)
     target_compile_options(msr-native PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${MSR_VOLK_DIR}/volk.h>")
-elseif (ANDROID OR WIN32)
+elseif (NOT MSR_UWP_BRIDGE AND (ANDROID OR WIN32))
     # Vulkan 1.3's functions from the device, not the Vulkan library (runtime/vk13_load.c): Android's has none of them,
     # and Windows' may be older than 1.3, where the program must still start (and render on the CPU)
     target_sources(msr-native PRIVATE runtime/vk13_load.c)
@@ -325,7 +368,10 @@ set_source_files_properties(runtime/pica_vsgen.c PROPERTIES COMPILE_DEFINITIONS 
 # upstream, MIT), its Vulkan functions loaded at run time as there.
 set(MSR_IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../externals/msr-imgui)
 add_library(msr_native_imgui STATIC ${MSR_IMGUI_DIR}/imgui.cpp ${MSR_IMGUI_DIR}/imgui_draw.cpp ${MSR_IMGUI_DIR}/imgui_tables.cpp
-            ${MSR_IMGUI_DIR}/imgui_widgets.cpp ${MSR_IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)
+            ${MSR_IMGUI_DIR}/imgui_widgets.cpp)
+if(NOT MSR_UWP_BRIDGE)
+    target_sources(msr_native_imgui PRIVATE ${MSR_IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)
+endif()
 target_include_directories(msr_native_imgui SYSTEM PUBLIC ${MSR_IMGUI_DIR})
 target_compile_definitions(msr_native_imgui PUBLIC IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
 target_link_libraries(msr_native_imgui PUBLIC ${MSR_VULKAN_LIB})
@@ -406,7 +452,7 @@ endif()
 # and the wayland-client and libdrm headers to build (Debian: libwayland-dev, libwayland-bin, libdrm-dev; Fedora:
 # wayland-devel, libdrm-devel). Both libraries are opened when the game runs, so the program
 # still starts where they are missing. Without the headers it is left out.
-if (UNIX AND NOT APPLE AND NOT ANDROID)
+if (NOT MSR_UWP_BRIDGE AND UNIX AND NOT APPLE AND NOT ANDROID)
     find_package(PkgConfig)
     if (PKG_CONFIG_FOUND)
         pkg_check_modules(MSR_LEASE_DEPS wayland-client libdrm)
@@ -455,3 +501,4 @@ if(WIN32 AND NOT MSR_UWP_RUNTIME_LIBRARY)
   set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/direct_embed.rc PROPERTIES OBJECT_DEPENDS ${MSR_DIRECT_EXE})
   add_dependencies(msr-native msr-native-direct)
 endif()
+

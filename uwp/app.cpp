@@ -209,6 +209,9 @@ class Host : public implements<Host, IFrameworkView> {
         poll();
         auto f = platform::latest_frame();
         const auto buttons = platform::latest_pad().buttons;
+#ifdef MSR_UWP_RUNTIME_LINKED
+        const int runtime_status = runtime.status();
+#endif
         const bool has_frame = f.width && f.rgba.size() == std::size_t(f.width) * 240 * 4;
         if (!has_frame) {
             platform::FrontendState state{};
@@ -216,7 +219,7 @@ class Host : public implements<Host, IFrameworkView> {
             state.buttons = buttons;
 #ifdef MSR_UWP_RUNTIME_LINKED
             state.runtime_linked = true;
-            state.runtime_status = runtime.status();
+            state.runtime_status = runtime_status;
 #endif
             platform::render_frontend(width, height, pixels, state);
         } else {
@@ -234,7 +237,7 @@ class Host : public implements<Host, IFrameworkView> {
                     d[0] = source[2]; d[1] = source[1]; d[2] = source[0];
                 } else d[0] = d[1] = d[2] = 0;
 #ifdef MSR_UWP_RUNTIME_LINKED
-                if (runtime.status() < 0 && y >= height - std::min(height, 8u)) {
+                if (runtime_status < 0 && y >= height - std::min(height, 8u)) {
                     d[0] = 0; d[1] = 0; d[2] = 255;
                 }
 #endif

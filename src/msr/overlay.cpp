@@ -17,7 +17,9 @@
 #endif
 #include <imgui.h>
 #include <imgui_internal.h>
+#ifndef MSR_UWP_BRIDGE
 #include <backends/imgui_impl_vulkan.h>
+#endif
 #ifdef MSR_OPENGL
 #include <backends/imgui_impl_opengl3.h>
 #endif
@@ -47,6 +49,7 @@ double Now() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+#ifndef MSR_UWP_BRIDGE
 struct LoaderData {
     VkInstance instance;
     PFN_vkGetInstanceProcAddr get_instance_proc_addr;
@@ -62,6 +65,8 @@ void CheckResult(VkResult result) {
         LOG_ERROR(Frontend, "Settings overlay Vulkan error {}", static_cast<int>(result));
     }
 }
+
+#endif
 
 /// A control reminder: the game's buttons and the port's controls as tokens ({A}, {Touch}...),
 /// named for the device in use (msr/button_glyphs.h Keys: the pad's labels or the keyboard's keys;
@@ -778,6 +783,7 @@ void Overlay::EmulatorChanged() {
 }
 
 void Overlay::Init(const OverlayHook::VulkanContext& vulkan) {
+#ifndef MSR_UWP_BRIDGE
     ImGui::SetCurrentContext(context);
     LoaderData loader{vulkan.instance, vulkan.get_instance_proc_addr};
     if (!ImGui_ImplVulkan_LoadFunctions(vulkan.api_version, LoadVulkanFunction, &loader)) {
@@ -815,6 +821,9 @@ void Overlay::Init(const OverlayHook::VulkanContext& vulkan) {
     }
     backend_ready = true;
     previous_time = Now();
+#else
+    (void)vulkan;
+#endif
 }
 
 void Overlay::InitOpenGL() {
@@ -842,7 +851,9 @@ void Overlay::Shutdown() {
         return;
     }
 #endif
+#ifndef MSR_UWP_BRIDGE
     ImGui_ImplVulkan_Shutdown();
+#endif
     backend_ready = false;
 }
 
@@ -881,11 +892,15 @@ static void DrawShaderBuild(float scale, float width, float height) {
 }
 
 void Overlay::Draw(VkCommandBuffer command, std::uint32_t width, std::uint32_t height) {
+#ifndef MSR_UWP_BRIDGE
     if (!backend_ready || opengl) {
         return;
     }
     BuildFrame(width, height, ImGui_ImplVulkan_NewFrame);
     ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), command);
+#else
+    (void)command; (void)width; (void)height;
+#endif
 }
 
 void Overlay::DrawOpenGL(std::uint32_t width, std::uint32_t height) {
@@ -3476,3 +3491,4 @@ Overlay& GetOverlay() {
 }
 
 } // namespace MSR
+

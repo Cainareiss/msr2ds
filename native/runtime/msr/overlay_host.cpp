@@ -507,6 +507,7 @@ extern "C" void msr_overlay_start(int fullscreen, int resolution, int vsync, int
 
 extern "C" void msr_overlay_vk_init(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t family,
                                     VkQueue queue, VkFormat format, uint32_t images, VkRenderPass render_pass) {
+    #ifndef MSR_UWP_BRIDGE
     MSR::OverlayHook::VulkanContext c{};
     c.api_version = render_pass ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3;   /* the 1.1 mode: a render pass, not dynamic rendering */
     c.instance = instance;
@@ -522,6 +523,10 @@ extern "C" void msr_overlay_vk_init(VkInstance instance, VkPhysicalDevice physic
     O().Init(c);
     launched.renderer_active = emulator.renderer_active = 1;
     O().SetEmulatorSettings(emulator);
+    #else
+    (void)instance; (void)physical; (void)device; (void)family;
+    (void)queue; (void)format; (void)images; (void)render_pass;
+    #endif
 }
 
 extern "C" void msr_overlay_draw(VkCommandBuffer command, uint32_t width, uint32_t height) {
@@ -947,3 +952,4 @@ extern "C" void msr_overlay_frame(void) {
     }
     PollModsScan();
 }
+

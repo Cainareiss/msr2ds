@@ -2,8 +2,8 @@
 // Software-PICA scanout backend for the UWP frame bridge. No window or GPU is
 // owned by the guest runtime. The host consumes the published RGBA frame.
 #include "gpu.h"
+#include "input.h"
 #include "runtime_api.h"
-#include "msr/msr.h"
 #include "msr/msr.h"
 #include <vulkan/vulkan.h> /* types for the disabled Vulkan backend's link interface */
 #include <stdio.h>
@@ -19,7 +19,7 @@ double g_vid_gap_min, g_vid_gap_max, g_vid_wait_queue_gx;
 static int resolution = 1, aniso = 1, vsync = 1, fullscreen = 1;
 static const char *end_reason;
 static uint32_t trigger_state;
-static uint32_t trigger_state;
+static uint8_t bottom_pixels[320 * 240 * 4];
 
 static int scanout_in_ram(ScreenSource s, unsigned width) {
     static const unsigned bpp[] = {4, 3, 2, 2, 2, 0, 0, 0};
@@ -45,10 +45,20 @@ static void update_triggers(uint32_t next) {
 int video_init(int scale) { (void)scale; end_reason = NULL; trigger_state = 0; return 0; }
 int video_frame(void) {
     if (msr_uwp_stop_requested()) return 0;
-    update_triggers(msr_uwp_get_hid().triggers);
-    update_triggers(msr_uwp_get_hid().triggers);
     ScreenSource top = {0}, bottom = {0};
     gsp_screens(&top, &bottom);
+    // The compositor also classifies menus/HUD, switches A/B bindings, and
+    // tracks the touch targets used by LT/RT. It must run even in top-only mode.
+    const uint8_t *bottom_rgba = NULL;
+    if (g_mem && scanout_in_ram(bottom, 320) &&
+        msr_uwp_decode_scanout(g_mem, (size_t)1 << 32, bottom.addr,
+                              bottom.stride, bottom.format, bottom.valid, 320,
+                              bottom_pixels, sizeof bottom_pixels))
+        bottom_rgba = bottom_pixels;
+    MsrFrame frame = {0};
+    msr_set_single(0);
+    msr_compose(bottom_rgba, msr_uwp_clock_seconds(), input_buttons(), 400.f, 480.f, &frame);
+    update_triggers(msr_uwp_get_hid().triggers);
     if (g_mem && scanout_in_ram(top, 400)) {
         if (msr_uwp_publish_scanout(g_mem, (size_t)1 << 32, top.addr,
                                     top.stride, top.format, top.valid, 400))
@@ -115,3 +125,4 @@ void video_fence_submitted(VkFence f) { (void)f; }
 VkResult video_queue_submit(uint32_t n, const VkCommandBuffer *cbs, VkFence f) {
     (void)n; (void)cbs; (void)f; return VK_ERROR_INITIALIZATION_FAILED;
 }
+

@@ -16,6 +16,7 @@
  *   --fps=N       30, 60, 90, 120 or 144 frames per second (default: the settings' frame rate)
  *   --preload-shaders=off   do not build the shaders of earlier sessions at start-up (pwr_shaders.bin)
  *   --settings    the player's settings (default user/msr/settings.ini, or ../msr/settings.ini from user/native)
+ *   --user-dir    UWP bridge: explicit writable user root (required, absolute, for a packaged build)
  *   --texture-pack <folder>   a texture pack to use (repeatable, highest priority first; the launcher passes the enabled ones)
  * Save data goes to $PWR_SAVE_DIR (default user/native-save). PWR_TRACE=1 logs kernel calls and IPC.
  * The guest main thread runs on its own host thread; this thread owns the window and drives VBlank at 60 Hz. */
@@ -33,6 +34,14 @@
 #include "recomp_saves/recomp_saves_c.h"
 #include "vk_diag.h"
 #include "tex_budget.h"
+#ifdef MSR_UWP_BRIDGE
+#include "../../uwp/runtime_paths.h"
+#include "../../uwp/runtime_api.h"
+#include <errno.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
+#endif
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_messagebox.h>
 #include <math.h>
@@ -937,9 +946,46 @@ int main(int argc, char **argv) {   /* SDL_main */
 #endif
 
 #ifdef MSR_UWP_BRIDGE
+static MsrRuntimePaths uwp_paths;
+static int uwp_make_directory(const char *path) {
+#ifdef _WIN32
+    const int result = _mkdir(path);
+#else
+    const int result = mkdir(path, 0777);
+#endif
+    if (!result) return 1;
+    if (errno == EEXIST) {
+        struct stat st;
+        return !stat(path, &st) && (st.st_mode & S_IFDIR) != 0;
+    }
+    return 0;
+}
+static int uwp_prepare_paths(int argc, char **argv) {
+    const char *root = NULL;
+    for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--user-dir")) {
+        if (root || i + 1 >= argc) return 0;
+        root = argv[++i];
+    }
+#ifdef MSR_UWP_PACKAGED
+    // The host must supply an absolute path within ApplicationData.LocalFolder.
+    if (!msr_path_absolute(root)) return 0;
+#else
+    if (!root) root = "user";
+#endif
+    return msr_runtime_paths_init(&uwp_paths, root) &&
+        uwp_make_directory(uwp_paths.root) && uwp_make_directory(uwp_paths.msr) &&
+        uwp_make_directory(uwp_paths.logs) && uwp_make_directory(uwp_paths.saves);
+}
 #define main msr_uwp_game_main
 #endif
 int main(int argc, char **argv) {
+#ifdef MSR_UWP_BRIDGE
+    if (msr_uwp_stop_requested()) return 0;
+    if (!uwp_prepare_paths(argc, argv)) {
+        fprintf(stderr, "UWP runtime: --user-dir must name a writable data directory (parent must exist)\n");
+        return 2;
+    }
+#endif
 #ifdef _WIN32
     {   /* a window program: from a console without a redirection, the log goes to that console */
         HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
@@ -957,7 +1003,11 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--launcher")) return msr_launcher_main(0);
     if (argc == 2 && !strcmp(argv[1], "--direct")) return msr_launcher_direct();
 #ifndef __ANDROID__
+#ifdef MSR_UWP_BRIDGE
+    log_start(uwp_paths.logs);
+#else
     log_start("user/logs");   /* this session's own log, the newest 10 kept (log.c; Android's main started it) */
+#endif
 #endif
     /* the log's first lines: which release, build and package this is, how it was started, the folder and the system
        (a player's log said nothing of the release; launcher.log does) */
@@ -975,6 +1025,9 @@ int main(int argc, char **argv) {
 #endif
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--play")) continue;   /* the launcher's: the game itself */
+#ifdef MSR_UWP_BRIDGE
+        else if (!strcmp(argv[i], "--user-dir") && i + 1 < argc) ++i;   /* validated before logging */
+#endif
         else if (!strncmp(argv[i], "--player2=", 10)) continue;   /* (local_prepare, above) */
         else if (!strncmp(argv[i], "--started-by=", 13)) continue;   /* (the Android app's main, above) */
         else if (!strcmp(argv[i], "--input=none")) g_input_none = 1;
@@ -999,7 +1052,11 @@ int main(int argc, char **argv) {
     power_saving = saving < 0 ? power_saving_default() : saving;   /* applied to the frame limit by set_frame_rate below */
     k_set_power_saving(power_saving);
     if (!dump) {   /* the launcher's choice */
+#ifdef MSR_UWP_BRIDGE
+        FILE *g = fopen(uwp_paths.game_path, "rb");
+#else
         FILE *g = fopen("user/msr/game-path.txt", "rb");
+#endif
         if (g) { size_t n = fread(game_path, 1, sizeof game_path - 1, g); fclose(g); game_path[n] = 0;
                  game_path[strcspn(game_path, "\r\n")] = 0; if (game_path[0]) dump = game_path; }
     }
@@ -1011,7 +1068,9 @@ int main(int argc, char **argv) {
         dump_close(d);
     }
     if (!module) {
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+        snprintf(module_path, sizeof module_path, "msr_aot.dll");
+#elif defined(_WIN32)
         snprintf(module_path, sizeof module_path, "user/msr/recomp/msr_aot.dll");
 #elif defined(__ANDROID__)
         snprintf(module_path, sizeof module_path, "user/msr/recomp-android/libmsr_aot.so");   /* built on a PC */
@@ -1023,13 +1082,26 @@ int main(int argc, char **argv) {
         module = module_path;
     }
     if (!getenv("PWR_SAVE_DIR")) {
+#ifdef MSR_UWP_BRIDGE
+#ifdef _WIN32
+        if (_putenv_s("PWR_SAVE_DIR", uwp_paths.saves)) return 1;
+#else
+        if (setenv("PWR_SAVE_DIR", uwp_paths.saves, 1)) return 1;
+#endif
+#else
         snprintf(save_path, sizeof save_path, "PWR_SAVE_DIR=%s", "user/native-save");
         putenv(save_path);
+#endif
     }
     /* save sync (msr/save_sync.cpp), when the user folder has save_server.json: its look at the server starts now (unless
        the launcher's just made it), and the game waits for it before it first reads its save (k_start_main below) */
+#ifdef MSR_UWP_BRIDGE
+    msr_save_sync_start(uwp_paths.root, g_input_none);
+    if (!settings) settings = uwp_paths.settings;
+#else
     msr_save_sync_start("user", g_input_none);
     if (!settings) settings = exists("user/msr/settings.ini") ? "user/msr/settings.ini" : "../msr/settings.ini";
+#endif
     msr_settings_load(settings);
     if (local_role() == LOCAL_PLAYER2) { void video_split_changed(int on); video_split_changed(1); }   /* its view is one of two */
     if (msr_original_3ds_start()) video_option("layout", "stacked");   /* 3DS mode: both screens as the console has them, in
@@ -1038,8 +1110,12 @@ int main(int argc, char **argv) {
     msr_discord_start(0);   /* Discord Rich Presence, when the player's setting has it (msr/discord.cpp) */
     {   /* the game mods and texture packs, found as the launcher finds them: <user>/mods, <user>/msr/settings.ini */
         char msr_dir[4096], user_dir[4096];
+#ifdef MSR_UWP_BRIDGE
+        snprintf(user_dir, sizeof user_dir, "%s", uwp_paths.root);
+#else
         folder_of(settings, msr_dir, sizeof msr_dir);
         snprintf(user_dir, sizeof user_dir, "%s..", msr_dir[0] ? msr_dir : "./");
+#endif
         const char *base = SDL_GetBasePath();
         msr_mods_init(user_dir, settings, base ? base : "");
         msr_report_game_start(user_dir);   /* the menu's REPORT tab and Discord button (msr/launcher.cpp) */
@@ -1389,3 +1465,4 @@ int main(int argc, char **argv) {
 #endif
     return g_exit > 0 ? g_exit : 0;
 }
+

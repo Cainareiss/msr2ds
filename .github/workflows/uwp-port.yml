@@ -15,16 +15,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Headless runtime contract
-        run: sh uwp/test_headless.sh
-      - name: Scanout and input bridge
+      - name: Build portable checks
         run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread uwp/scanout.cpp uwp/pad.cpp uwp/frame_bridge.cpp uwp/runtime_api.cpp uwp/tests.cpp -o /tmp/uwp-tests
-          /tmp/uwp-tests
-      - name: Runtime session
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread uwp/scanout.cpp uwp/pad.cpp uwp/frame_bridge.cpp uwp/runtime_api.cpp uwp/runtime_session.cpp uwp/session_tests.cpp -o /tmp/uwp-session-tests
-          /tmp/uwp-session-tests
+          cmake -S uwp -B build-portable -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build-portable --parallel 2
+          ctest --test-dir build-portable --output-on-failure
+      - name: Capture frontend using its shared renderer
+        run: build-portable/msr-uwp-capture frontend.ppm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-offscreen-capture
+          path: frontend.ppm
   windows-host:
     runs-on: windows-2022
     steps:
@@ -40,8 +41,60 @@ jobs:
           if (-not $sdk) { throw "Windows SDK was not found" }
           msbuild uwp/MSR-UWP.vcxproj /m /restore /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$sdk /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /bl:uwp-host.binlog
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msbuild uwp/tests/runtime_link_probe.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$sdk /bl:uwp-link-probe.binlog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probeLib = Join-Path $env:GITHUB_WORKSPACE 'uwp\tests\bin\x64\Release\runtime_link_probe.lib'
+          $linkedOut = "$env:GITHUB_WORKSPACE\build-uwp-linked\bin\"
+          $linkedInt = "$env:GITHUB_WORKSPACE\build-uwp-linked\obj\"
+          msbuild uwp/MSR-UWP.vcxproj /m /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$sdk "/p:MSRRuntimeLibrary=$probeLib" "/p:OutDir=$linkedOut" "/p:IntDir=$linkedInt" /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /bl:uwp-linked-host.binlog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: uwp-host-build-log
-          path: uwp-host.binlog
+          path: uwp*.binlog
+
+  headless-runtime:
+    name: Full software runtime (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.2.28
+          path: .ci-sdl
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config libvulkan-dev libzstd-dev libpng-dev libasound2-dev libpulse-dev libudev-dev
+      - name: Configure software runtime without graphics backends
+        run: |
+          cmake -S native -B build-headless -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMSR_UWP_BRIDGE=ON \
+            -DMSR_UWP_RUNTIME_LIBRARY=OFF \
+            -DMSR_SDL3_SOURCE="$GITHUB_WORKSPACE/.ci-sdl" \
+            -DSDL_UNIX_CONSOLE_BUILD=ON \
+            -DSDL_X11=OFF -DSDL_WAYLAND=OFF \
+            -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF \
+            -DSDL_GPU=OFF -DSDL_RENDER_GPU=OFF
+      - name: Compile and link the complete runtime
+        run: cmake --build build-headless --target msr-native --parallel 2
+      - name: Check linked dependencies and argument entry points
+        run: |
+          python3 uwp/check_headless_runtime.py build-headless/msr-native
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: headless-runtime-build
+          path: |
+            build-headless/msr-native
+            build-headless/CMakeCache.txt
+            build-headless/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+
