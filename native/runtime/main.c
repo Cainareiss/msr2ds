@@ -936,6 +936,9 @@ int main(int argc, char **argv) {   /* SDL_main */
 #define main msr_main
 #endif
 
+#ifdef MSR_UWP_BRIDGE
+#define main msr_uwp_game_main
+#endif
 int main(int argc, char **argv) {
 #ifdef _WIN32
     {   /* a window program: from a console without a redirection, the log goes to that console */
@@ -946,7 +949,11 @@ int main(int argc, char **argv) {
     log_buffered();
     if (local_prepare(argc, argv) == LOCAL_PLAYER2) log_name_suffix("-player2");   /* started by player 1's game (local_coop.h) */
     else local_args(argc, argv);
-    if (argc == 1) return msr_launcher_main(1);   /* (Play at once when the launcher's Skip the launcher is on) */
+#ifdef MSR_UWP_BRIDGE
+    if (argc < 2) { fprintf(stderr, "UWP runtime: use --play --dump <file> --module <file>\n"); return 2; }
+#else
+    if (argc == 1) return msr_launcher_main(1);
+#endif   /* (Play at once when the launcher's Skip the launcher is on) */
     if (argc == 2 && !strcmp(argv[1], "--launcher")) return msr_launcher_main(0);
     if (argc == 2 && !strcmp(argv[1], "--direct")) return msr_launcher_direct();
 #ifndef __ANDROID__
@@ -1054,7 +1061,11 @@ int main(int argc, char **argv) {
     video_set_fps(fps);
     { extern uint32_t g_k_limiter_lr; g_k_limiter_lr = msr_addr(0x156498); }   /* the frame limiter's svcSleepThread returns there (the load line) */
     msr_apply_patches();
+#ifdef MSR_UWP_PACKAGED
+    if (strcmp(module, "msr_aot.dll")) { fprintf(stderr, "native: UWP requires msr_aot.dll in the package\n"); return 1; }
+#else
     if (!exists(module)) { fprintf(stderr, "native: no recompiled code at %s: build it in the launcher (Native code)\n", module); return 1; }
+#endif
 #ifdef __ANDROID__
     module = msr_android_module(module);   /* to the app's private folder, where Android loads code from */
 #endif
@@ -1068,8 +1079,10 @@ int main(int argc, char **argv) {
     { extern void gsp_hook_enqueue(void); gsp_hook_enqueue(); }   /* command lists copied as the game queues them (gsp.c) */
     k_init();
     dsp_set_volume(g_mute ? 0.f : (float)volume / 100.f);
+#ifndef MSR_UWP_BRIDGE
     msr_overlay_start(video_fullscreen(), video_resolution(), video_vsync(), g_mute ? 0 : volume, video_aniso(), video_filter_fsr(),
                       power_saving);
+#endif
     if (video_init(scale)) { fprintf(stderr, "native: video init failed\n"); video_explain(log_path()[0] ? log_path() : "user/logs"); return 1; }
 #ifdef MSR_DRM_LEASE
     second_display_start();

@@ -42,12 +42,20 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="runtime_session.cpp" Condition="'$(MSRRuntimeLibrary)'!=''" />
     <ClCompile Include="app.cpp" /><ClCompile Include="scanout.cpp" />
     <ClCompile Include="pad.cpp" /><ClCompile Include="runtime_api.cpp" /><ClCompile Include="frame_bridge.cpp" />
-    <ClInclude Include="scanout.h" /><ClInclude Include="pad.h" /><ClInclude Include="frame_bridge.h" /><ClInclude Include="runtime_api.h" />
+    <ClInclude Include="scanout.h" /><ClInclude Include="pad.h" /><ClInclude Include="frame_bridge.h" /><ClInclude Include="runtime_api.h" /><ClInclude Include="runtime_session.h" />
     <AppxManifest Include="Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>
     <Content Include="Assets\StoreLogo.png" /><Content Include="Assets\Logo150.png" />
     <Content Include="Assets\Logo44.png" /><Content Include="Assets\Splash.png" /><Content Include="Assets\WideLogo.png" />
+  </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(MSRRuntimeLibrary)'!=''">
+    <ClCompile><PreprocessorDefinitions>MSR_UWP_RUNTIME_LINKED;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <Link><AdditionalDependencies>$(MSRRuntimeLibrary);$(MSRRuntimeDependencies);%(AdditionalDependencies)</AdditionalDependencies></Link>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(MSRGameModule)'!=''">
+    <Content Include="$(MSRGameModule)"><Link>msr_aot.dll</Link><DeploymentContent>true</DeploymentContent></Content>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

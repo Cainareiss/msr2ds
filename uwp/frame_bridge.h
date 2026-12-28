@@ -9,6 +9,7 @@ namespace msr::uwp {
 bool publish_scanout(const std::uint8_t* memory, std::size_t size, Scanout source, unsigned width);
 struct Frame { unsigned width = 0; std::vector<std::uint8_t> rgba; };
 Frame latest_frame();
+void clear_frame();
 void set_pad(HidState state);
 HidState latest_pad();
 }

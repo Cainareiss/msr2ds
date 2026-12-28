@@ -6,6 +6,9 @@
  *               0xC8 8 entries {u16 x, u16 y, u32 valid}
  * The host updates once per VBlank and signals the PAD0 event. */
 #include "input.h"
+#ifdef MSR_UWP_BRIDGE
+#include "../../uwp/runtime_input.h"
+#endif
 #include "msr/msr.h"
 #include <SDL3/SDL.h>
 #include <pthread.h>
@@ -299,10 +302,23 @@ void input_release_all(void) {
 int input_stick_active(void) {
     pthread_mutex_lock(&I); int a = stick_l || stick_r || stick_u || stick_d || pad_cl || pad_cr || pad_cu || pad_cd ||
                                     abs(pad_x) > 6000 || abs(pad_y) > 6000 || abs(touch_sx) > 6000 || abs(touch_sy) > 6000; pthread_mutex_unlock(&I);
+#ifdef MSR_UWP_BRIDGE
+    MsrUwpHid u = msr_uwp_get_hid();
+    a = a || u.x || u.y;
+#endif
     return a;
 }
 static uint32_t mouse_buttons(void) { return (mouse_fire ? B_Y : 0) | (mouse_aim ? B_L : 0); }
-uint32_t input_buttons(void) { pthread_mutex_lock(&I); uint32_t b = keys | pad_keys | rstick_bits | mouse_buttons() | touch_btn; pthread_mutex_unlock(&I); return b; }
+uint32_t input_buttons(void) {
+    pthread_mutex_lock(&I);
+    uint32_t b = keys | pad_keys | rstick_bits | mouse_buttons() | touch_btn;
+#ifdef MSR_UWP_BRIDGE
+    int x = 0, y = 0;
+    msr_uwp_merge_input(msr_uwp_get_hid(), msr_menu_buttons(), &b, &x, &y);
+#endif
+    pthread_mutex_unlock(&I);
+    return b;
+}
 
 /* PWR_TEST_TOUCH=<s>:<x>:<y>,...: a test finger on the touch screen (its pixels) from that run time on, going in a
    straight line to the next point, and <s>:- lifting it, e.g. "22:75:228,22.5:140:120,22.8:-" (tests of the touch
@@ -361,6 +377,9 @@ void input_update(void) {
        the world map before it takes either. There the circle pad's digital Left and Right (WASD, the arrows, a pad's
        D-pad under the right stick option) are the D-pad's; the analog stick still moves the map. */
     if (dx && !mouse_aim && msr_station_map()) { btn |= dx > 0 ? B_RIGHT : B_LEFT; cx = 0; }
+#ifdef MSR_UWP_BRIDGE
+    msr_uwp_merge_input(msr_uwp_get_hid(), msr_menu_buttons(), &btn, &cx, &cy);
+#endif
     if (msr_input_blocked()) { btn = 0; cx = cy = 0; }   /* Samus Returns' touch navigation has the pad (msr/compositor.cpp) */
     if (cx > 0x28) btn |= B_CRIGHT; if (cx < -0x28) btn |= B_CLEFT;
     if (cy > 0x28) btn |= B_CUP;    if (cy < -0x28) btn |= B_CDOWN;

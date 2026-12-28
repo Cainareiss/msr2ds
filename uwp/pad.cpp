@@ -9,11 +9,12 @@ static double axis(double v) {
     return std::clamp(v, -1.0, 1.0);
 }
 HidState map_pad(PadState p, bool menu) {
-    const std::uint32_t from[] = { South, East, West, North, LB, RB, LT, RT, Menu, View, DUp, DDown, DLeft, DRight };
-    const std::uint32_t to[] = { B, A, X, Y, L, R, L, R, Start, Select, Up, Down, Left, Right };
+    const std::uint32_t from[] = { South, East, West, North, LB, RB, Menu, View, DUp, DDown, DLeft, DRight };
+    const std::uint32_t to[] = { B, A, Y, X, L, R, Start, Select, Up, Down, Left, Right };
     HidState h{};
     for (unsigned i = 0; i < sizeof(from)/sizeof(*from); ++i)
         if (p.buttons & from[i]) h.buttons |= to[i];
+    h.triggers = ((p.buttons & LT) ? 1u : 0u) | ((p.buttons & RT) ? 2u : 0u);
     if (menu) {
         const auto ab = h.buttons & (A | B);
         h.buttons &= ~(A | B);
@@ -29,8 +30,8 @@ HidState map_pad(PadState p, bool menu) {
     }
     x = axis(p.rx); y = axis(p.ry);
     if (std::max(std::abs(x), std::abs(y)) > 0.5) {
-        if (std::abs(x) > std::abs(y)) h.buttons |= x > 0 ? CRight : CLeft;
-        else h.buttons |= y > 0 ? CUp : CDown;
+        if (std::abs(x) > std::abs(y)) h.buttons |= x > 0 ? Right : Left;
+        else h.buttons |= y > 0 ? Up : Down;
     }
     return h;
 }

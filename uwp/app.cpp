@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Initial UWP host. The game runtime is not yet started by this application.
+// UWP D3D12 host. Runtime startup is enabled when a UWP runtime library is supplied.
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_3.h>
@@ -10,6 +10,10 @@
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.UI.Core.h>
 #include "frame_bridge.h"
+#ifdef MSR_UWP_RUNTIME_LINKED
+#include "runtime_session.h"
+#include <winrt/Windows.Storage.h>
+#endif
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -22,6 +26,9 @@ using namespace Windows::Gaming::Input;
 namespace platform = msr::uwp;
 
 class Host : public implements<Host, IFrameworkView> {
+#ifdef MSR_UWP_RUNTIME_LINKED
+    RuntimeSession runtime;
+#endif
     CoreWindow window{nullptr};
     com_ptr<ID3D12Device> device;
     com_ptr<ID3D12CommandQueue> queue;
@@ -168,7 +175,7 @@ class Host : public implements<Host, IFrameworkView> {
             p.lx = r.LeftThumbstickX; p.ly = r.LeftThumbstickY;
             p.rx = r.RightThumbstickX; p.ry = r.RightThumbstickY;
         }
-        // The runtime can select menu mapping when it is integrated.
+        // The runtime applies menu mapping when consuming this snapshot.
         platform::set_pad(platform::map_pad(p, false));
     }
 
@@ -197,6 +204,9 @@ class Host : public implements<Host, IFrameworkView> {
                 auto& c = colors[std::min(7u, unsigned(std::uint64_t(x) * 8 / width))];
                 d[0] = c[2]; d[1] = c[1]; d[2] = c[0];
                 if (buttons && y > height * 9 / 10) d[0] = d[1] = d[2] = 255;
+#ifdef MSR_UWP_RUNTIME_LINKED
+                if (runtime.status() < 0 && y > height * 9 / 10) { d[0] = 0; d[1] = 0; d[2] = 255; }
+#endif
             }
             d[3] = 255;
         }
@@ -214,10 +224,20 @@ public:
         window = w;
         w.SizeChanged([this](auto const&, auto const&) { resize = true; });
         w.VisibilityChanged([this](auto const&, auto const& a) { visible = a.Visible(); if (!visible) platform::set_pad({}); });
-        w.Closed([this](auto const&, auto const&) { closed = true; });
+        w.Closed([this](auto const&, auto const&) {
+            closed = true;
+#ifdef MSR_UWP_RUNTIME_LINKED
+            runtime.stop();
+#endif
+        });
         DisplayInformation::GetForCurrentView().DpiChanged([this](auto const&, auto const&) { resize = true; });
     }
-    void Load(hstring const&) {}
+    void Load(hstring const&) {
+#ifdef MSR_UWP_RUNTIME_LINKED
+        const auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+        runtime.start(winrt::to_string(folder));
+#endif
+    }
     void Run() {
         while (!closed) {
             if (visible && active) {
@@ -226,7 +246,12 @@ public:
             } else window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
         }
     }
-    void Uninitialize() { platform::set_pad({}); }
+    void Uninitialize() {
+        platform::set_pad({});
+#ifdef MSR_UWP_RUNTIME_LINKED
+        runtime.stop();
+#endif
+    }
 };
 class App : public implements<App, IFrameworkViewSource> {
 public:

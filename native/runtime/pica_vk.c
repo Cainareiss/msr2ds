@@ -1942,6 +1942,9 @@ static int init(void) {
 int pica_vk_gpu_vs(void) { GL_FWD(pica_gl_gpu_vs()); return gpu_vs; }
 
 int pica_vk_enabled(void) {
+#ifdef MSR_UWP_BRIDGE
+    return 0; // Software PICA feeds the D3D12 host.
+#endif
     if (state < 0) {
         const char *e = getenv("PWR_RENDERER");
         vtrace = getenv("PWR_VK_TRACE") != NULL;

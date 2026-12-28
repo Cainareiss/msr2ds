@@ -239,6 +239,13 @@ extern "C" void rt_set_entries_file(const char* path) {
 
 extern "C" int rt_module_load(const char* path, const uint8_t text_sha256[32]) {
 #ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    if (std::strcmp(path, "msr_aot.dll") != 0) {
+        std::fprintf(stderr, "native: UWP requires the packaged msr_aot.dll\n");
+        return -1;
+    }
+    HMODULE lib = LoadPackagedLibrary(L"msr_aot.dll", 0);
+#else
     const int wide = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
     std::wstring wpath(static_cast<size_t>(wide), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath.data(), wide);
@@ -249,6 +256,7 @@ extern "C" int rt_module_load(const char* path, const uint8_t text_sha256[32]) {
         if (GetFullPathNameW(wpath.c_str(), n, full.data(), nullptr)) wpath = full.c_str();
     }
     HMODULE lib = LoadLibraryExW(wpath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+#endif
     if (!lib) {
         std::fprintf(stderr, "native: cannot load %s (error %lu)\n", path, GetLastError());
         return -1;

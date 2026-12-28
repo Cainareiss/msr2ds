@@ -14,7 +14,7 @@ enum Pad : std::uint32_t {
     DLeft=1u<<12, DRight=1u<<13
 };
 struct PadState { std::uint32_t buttons; double lx, ly, rx, ry; };
-struct HidState { std::uint32_t buttons; std::int16_t x, y; };
+struct HidState { std::uint32_t buttons; std::int16_t x, y; std::uint32_t triggers = 0; };
 // Default mapping follows upstream gameplay. Menu mode swaps A/B to match Xbox menus.
 HidState map_pad(PadState pad, bool menu);
 }
