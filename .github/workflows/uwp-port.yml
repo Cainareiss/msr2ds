@@ -1,0 +1,47 @@
+name: UWP DX12 port
+
+on:
+  push:
+    branches: [uwp-xbox]
+  pull_request:
+    paths: ['uwp/**', 'native/**', '.github/workflows/uwp-port.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Headless runtime contract
+        run: sh uwp/test_headless.sh
+      - name: Scanout and input bridge
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread uwp/scanout.cpp uwp/pad.cpp uwp/frame_bridge.cpp uwp/runtime_api.cpp uwp/tests.cpp -o /tmp/uwp-tests
+          /tmp/uwp-tests
+      - name: Runtime session
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread uwp/scanout.cpp uwp/pad.cpp uwp/frame_bridge.cpp uwp/runtime_api.cpp uwp/runtime_session.cpp uwp/session_tests.cpp -o /tmp/uwp-session-tests
+          /tmp/uwp-session-tests
+  windows-host:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile UWP host with DX12
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Directory |
+            Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1 -ExpandProperty Name
+          if (-not $sdk) { throw "Windows SDK was not found" }
+          msbuild uwp/MSR-UWP.vcxproj /m /restore /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$sdk /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /bl:uwp-host.binlog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uwp-host-build-log
+          path: uwp-host.binlog
