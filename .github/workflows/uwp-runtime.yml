@@ -1,0 +1,24 @@
+name: Real UWP runtime
+on:
+  push:
+    branches: [uwp-xbox]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-source
+          path: |
+            native/
+            src/
+            externals/
+            uwp/
+            license.txt
+          retention-days: 3
