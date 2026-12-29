@@ -1,0 +1,10 @@
+# Source compatibility for the packaged runtime; no desktop SDL binary is used.
+add_library(msr_uwp_platform STATIC pthread.cpp posix.cpp dirent.cpp sdl_platform.cpp sdl_audio.cpp)
+target_include_directories(msr_uwp_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(msr_uwp_platform PUBLIC cxx_std_17)
+target_compile_definitions(msr_uwp_platform PUBLIC MSR_UWP_PACKAGED UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(msr_uwp_platform PUBLIC /FI${CMAKE_CURRENT_SOURCE_DIR}/posix.h)
+target_compile_options(msr_uwp_platform PRIVATE /EHa)
+target_link_options(msr_uwp_platform INTERFACE /STACK:67108864)
+target_link_libraries(msr_uwp_platform PUBLIC xaudio2 windowsapp)
+add_library(SDL3::SDL3 ALIAS msr_uwp_platform)

@@ -54,7 +54,7 @@ void SetEnv(const char* name, const std::string& value) {   // empty: removed
     if (value.empty()) unsetenv(name); else setenv(name, value.c_str(), 1);
 #endif
 }
-std::string Env(const char* name) { const char* v = std::getenv(name); return v ? v : ""; }
+std::string Env(const char* name) { const char* v = getenv(name); return v ? v : ""; }
 
 void PutU32(std::string& out, std::uint32_t v) { out.append(reinterpret_cast<const char*>(&v), 4); }
 bool GetU32(const std::string& in, std::size_t& at, std::uint32_t& v) {

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "frontend.h"
+#include "frontend_font.h"
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
@@ -9,151 +11,230 @@
 namespace msr::uwp {
 namespace {
 using Color = std::array<std::uint8_t, 3>;
-constexpr Color ink{232,241,248}, muted{139,163,181}, teal{74,224,196};
-constexpr Color amber{255,190,94}, panel{17,31,45}, border{36,55,70};
+constexpr Color ink{241,244,234}, muted{146,168,166}, teal{103,229,206};
+constexpr Color amber{255,172,72}, dark{6,15,20}, line{66,94,94};
+constexpr unsigned max_image_dimension = 8192;
 
-// Simple geometric 5x7 capitals, authored here to avoid font dependencies.
-std::array<unsigned char,7> glyph(char ch) {
-    switch (ch) {
-    case 'A': return {14,17,17,31,17,17,17};
-    case 'B': return {30,17,17,30,17,17,30};
-    case 'C': return {14,17,16,16,16,17,14};
-    case 'D': return {30,17,17,17,17,17,30};
-    case 'E': return {31,16,16,30,16,16,31};
-    case 'F': return {31,16,16,30,16,16,16};
-    case 'G': return {14,17,16,23,17,17,15};
-    case 'H': return {17,17,17,31,17,17,17};
-    case 'I': return {31,4,4,4,4,4,31};
-    case 'J': return {7,2,2,2,18,18,12};
-    case 'K': return {17,18,20,24,20,18,17};
-    case 'L': return {16,16,16,16,16,16,31};
-    case 'M': return {17,27,21,21,17,17,17};
-    case 'N': return {17,25,25,21,19,19,17};
-    case 'O': return {14,17,17,17,17,17,14};
-    case 'P': return {30,17,17,30,16,16,16};
-    case 'Q': return {14,17,17,17,21,18,13};
-    case 'R': return {30,17,17,30,20,18,17};
-    case 'S': return {15,16,16,14,1,1,30};
-    case 'T': return {31,4,4,4,4,4,4};
-    case 'U': return {17,17,17,17,17,17,14};
-    case 'V': return {17,17,17,17,17,10,4};
-    case 'W': return {17,17,17,21,21,27,17};
-    case 'X': return {17,17,10,4,10,17,17};
-    case 'Y': return {17,17,10,4,4,4,4};
-    case 'Z': return {31,1,2,4,8,16,31};
-    case '0': return {14,17,19,21,25,17,14};
-    case '1': return {4,12,4,4,4,4,14};
-    case '2': return {14,17,1,2,4,8,31};
-    case '3': return {30,1,1,14,1,1,30};
-    case '4': return {2,6,10,18,31,2,2};
-    case '5': return {31,16,16,30,1,1,30};
-    case '6': return {14,16,16,30,17,17,14};
-    case '7': return {31,1,2,4,8,8,8};
-    case '8': return {14,17,17,14,17,17,14};
-    case '9': return {14,17,17,15,1,1,14};
-    case '/': return {1,2,2,4,8,8,16};
-    case '-': return {0,0,0,31,0,0,0};
-    case '.': return {0,0,0,0,0,6,6};
-    case ':': return {0,6,6,0,6,6,0};
-    case '+': return {0,4,4,31,4,4,0};
-    default: return {};
+struct Font {
+    const font_data::Glyph* glyphs;
+    std::array<std::vector<std::uint8_t>, sizeof(font_data::characters)-1> masks;
+    Font(const font_data::Glyph* table, const std::uint8_t* runs) : glyphs(table) {
+        for (std::size_t n=0; n<masks.size(); ++n) {
+            const auto& g = table[n];
+            masks[n].reserve(std::size_t(g.w)*g.h);
+            for (unsigned i=0; i<g.bytes; i+=2)
+                masks[n].insert(masks[n].end(), runs[g.offset+i], runs[g.offset+i+1]);
+        }
     }
+};
+const Font& font(bool title) {
+    static const Font body(font_data::body_glyphs, font_data::body_runs);
+    static const Font heading(font_data::title_glyphs, font_data::title_runs);
+    return title ? heading : body;
 }
 
 class Canvas {
     unsigned w, h;
     std::vector<std::uint8_t>& out;
-    double scale, ox, oy;
+    float scale, ox, oy;
+    void blend(int x, int y, Color color, float alpha) {
+        auto* p = out.data() + (std::size_t(y)*w+x)*4;
+        alpha = std::clamp(alpha,0.0f,1.0f);
+        for (unsigned c=0; c<3; ++c)
+            p[c] = std::uint8_t(p[c]*(1-alpha)+color[2-c]*alpha+0.5f);
+    }
 public:
     Canvas(unsigned width, unsigned height, std::vector<std::uint8_t>& pixels)
         : w(width), h(height), out(pixels),
-          scale(std::min(width / 1280.0, height / 720.0)),
-          ox((width - 1280 * scale) / 2), oy((height - 720 * scale) / 2) {}
-    void rect(int x, int y, int rw, int rh, Color c) {
-        auto x0 = std::clamp(int(ox + x * scale), 0, int(w));
-        auto y0 = std::clamp(int(oy + y * scale), 0, int(h));
-        auto x1 = std::clamp(int(ox + (x + rw) * scale), 0, int(w));
-        auto y1 = std::clamp(int(oy + (y + rh) * scale), 0, int(h));
+          scale(std::min(width/1280.0f,height/720.0f)),
+          ox((width-1280*scale)/2), oy((height-720*scale)/2) {}
+    void rect(float x, float y, float rw, float rh, Color color, float alpha=1) {
+        const float l=ox+x*scale, t=oy+y*scale, r=l+rw*scale, b=t+rh*scale;
+        const int x0=std::clamp(int(std::floor(l)),0,int(w));
+        const int y0=std::clamp(int(std::floor(t)),0,int(h));
+        const int x1=std::clamp(int(std::ceil(r)),0,int(w));
+        const int y1=std::clamp(int(std::ceil(b)),0,int(h));
         for (int py=y0; py<y1; ++py) for (int px=x0; px<x1; ++px) {
-            auto* p = out.data() + (std::size_t(py) * w + px) * 4;
-            p[0]=c[2]; p[1]=c[1]; p[2]=c[0]; p[3]=255;
+            const float coverage = std::max(0.0f,std::min(r,float(px+1))-std::max(l,float(px))) *
+                                   std::max(0.0f,std::min(b,float(py+1))-std::max(t,float(py)));
+            blend(px,py,color,alpha*coverage);
         }
     }
-    void text(int x, int y, int size, std::string_view value, Color c) {
-        for (const auto ch : value) {
-            const auto bits = glyph(ch);
-            for (int row=0; row<7; ++row) for (int col=0; col<5; ++col)
-                if (bits[row] & (1 << (4-col)))
-                    rect(x+col*size, y+row*size, size, size, c);
-            x += 6*size;
+    void text(float x, float baseline, float em, std::string_view value,
+              Color color, bool title=false, float tracking=0) {
+        const auto& f=font(title);
+        const float zoom=em/font_data::em, pixel_zoom=zoom*scale;
+        for (char ch : value) {
+            const auto n=std::string_view(font_data::characters).find(ch);
+            if (n==std::string_view::npos) { x+=em*0.5f; continue; }
+            const auto& g=f.glyphs[n];
+            const auto& mask=f.masks[n];
+            const float left=ox+(x+g.x*zoom)*scale, top=oy+(baseline+g.y*zoom)*scale;
+            const int x0=std::clamp(int(std::floor(left)),0,int(w));
+            const int y0=std::clamp(int(std::floor(top)),0,int(h));
+            const int x1=std::clamp(int(std::ceil(left+g.w*pixel_zoom)),0,int(w));
+            const int y1=std::clamp(int(std::ceil(top+g.h*pixel_zoom)),0,int(h));
+            for (int py=y0;py<y1;++py) for (int px=x0;px<x1;++px) {
+                const float sx=(px+0.5f-left)/pixel_zoom-0.5f;
+                const float sy=(py+0.5f-top)/pixel_zoom-0.5f;
+                const int ix=int(std::floor(sx)), iy=int(std::floor(sy));
+                const float fx=sx-ix, fy=sy-iy;
+                auto sample=[&](int xx,int yy) {
+                    if(xx<0 || yy<0 || xx>=int(g.w) || yy>=int(g.h)) return 0.0f;
+                    return float(mask[std::size_t(yy)*g.w+xx]);
+                };
+                const float a=(sample(ix,iy)*(1-fx)+sample(ix+1,iy)*fx)*(1-fy)+
+                              (sample(ix,iy+1)*(1-fx)+sample(ix+1,iy+1)*fx)*fy;
+                blend(px,py,color,a/255.0f);
+            }
+            x+=g.advance*zoom+tracking;
         }
     }
-    void card(int x, int y, int rw, int rh) {
-        rect(x,y,rw,rh,border); rect(x+1,y+1,rw-2,rh-2,panel);
+    void corners(float x,float y,float rw,float rh,Color color) {
+        constexpr float length=14;
+        rect(x,y,length,1,color); rect(x,y,1,length,color);
+        rect(x+rw-length,y,length,1,color); rect(x+rw-1,y,1,length,color);
+        rect(x,y+rh-1,length,1,color); rect(x,y+rh-length,1,length,color);
+        rect(x+rw-length,y+rh-1,length,1,color); rect(x+rw-1,y+rh-length,1,length,color);
     }
 };
+
+std::uint32_t le32(const std::uint8_t* p) {
+    return std::uint32_t(p[0]) | (std::uint32_t(p[1])<<8) |
+           (std::uint32_t(p[2])<<16) | (std::uint32_t(p[3])<<24);
+}
 }
 
-void render_frontend(unsigned width, unsigned height,
-                     std::vector<std::uint8_t>& pixels,
-                     const FrontendState& state) {
-    if (!width || !height) { pixels.clear(); return; }
-    // Bound both the allocation and Canvas's integer coordinate conversions.
-    if (width > 16384 || height > 16384 ||
-        std::size_t(width) > std::numeric_limits<std::size_t>::max() / height / 4)
-        throw std::length_error("frontend dimensions exceed supported bounds");
-    pixels.resize(std::size_t(width)*height*4);
-    for (unsigned y=0; y<height; ++y) for (unsigned x=0; x<width; ++x) {
-        auto* p = pixels.data()+(std::size_t(y)*width+x)*4;
-        p[0]=std::uint8_t(29+13*y/height); p[1]=std::uint8_t(18+8*y/height);
-        p[2]=std::uint8_t(10+4*y/height); p[3]=255;
-    }
-    Canvas c(width,height,pixels);
-    c.rect(64,60,5,44,teal);
-    c.text(86,63,5,"MSR / XBOX",ink);
-    c.text(955,70,2,"DARKREIS / PORT UWP",muted);
-    c.rect(64,130,1152,1,border);
-    c.text(66,170,2,"PREVIEW DE PLATAFORMA",teal);
-    c.text(64,211,5,"UM NOVO DESTINO.",ink);
-    c.text(66,266,2,"INTEGRACAO DO RUNTIME EM DESENVOLVIMENTO",muted);
-
-    c.card(64,326,742,242);
-    c.rect(65,327,4,240,amber);
-    c.text(92,355,2,"ESTADO DO JOGO",muted);
-    const char* title = "RUNTIME PENDENTE";
-    const char* line1 = "O MOTOR AINDA NAO ESTA INCLUIDO NESTA BUILD.";
-    const char* line2 = "A TELA DO JOGO APARECERA APOS A INTEGRACAO.";
-    if (state.runtime_linked) {
-        if (state.runtime_status < 0) {
-            title="FALHA AO INICIAR";
-            line1="O RUNTIME ENCERROU COM ERRO.";
-            line2="CONSULTE OS LOGS NA PASTA LOCAL DO APP.";
-        } else if (state.runtime_status == 2) {
-            title="SESSAO ENCERRADA";
-            line1="O RUNTIME FINALIZOU A EXECUCAO.";
-            line2="REABRA O APP PARA INICIAR OUTRA SESSAO.";
-        } else {
-            title="AGUARDANDO IMAGEM";
-            line1="O RUNTIME AINDA NAO ENVIOU UM FRAME VALIDO.";
-            line2="A INICIALIZACAO DO JOGO NAO FOI CONFIRMADA.";
+FrontendBackdrop load_frontend_bmp(std::istream& source) {
+    std::array<std::uint8_t,54> h{};
+    if (!source.read(reinterpret_cast<char*>(h.data()),h.size()) || h[0]!='B' || h[1]!='M')
+        throw std::runtime_error("invalid BMP header");
+    const auto offset=le32(h.data()+10), dib=le32(h.data()+14);
+    const auto w=le32(h.data()+18), raw_h=le32(h.data()+22);
+    const bool top_down=(raw_h&0x80000000u)!=0;
+    const auto height=top_down ? (~raw_h+1u) : raw_h;
+    const unsigned bits=unsigned(h[28])|(unsigned(h[29])<<8);
+    if (dib<40 || offset<54 || std::uint64_t(offset)<14ull+dib ||
+        !w || w>max_image_dimension || !height || height>max_image_dimension ||
+        h[26]!=1 || h[27]!=0 || (bits!=24 && bits!=32) || le32(h.data()+30)!=0)
+        throw std::runtime_error("unsupported BMP dimensions or pixel format");
+    source.seekg(offset,std::ios::beg);
+    if (!source) throw std::runtime_error("invalid BMP pixel offset");
+    FrontendBackdrop image{w,height,{}};
+    image.bgra.resize(std::size_t(w)*height*4);
+    const std::size_t stride=(std::size_t(w)*(bits/8)+3)&~std::size_t(3);
+    std::vector<std::uint8_t> row(stride);
+    for (unsigned y=0;y<height;++y) {
+        if (!source.read(reinterpret_cast<char*>(row.data()),row.size()))
+            throw std::runtime_error("truncated BMP pixels");
+        auto* dest=image.bgra.data()+std::size_t(top_down ? y : height-1-y)*w*4;
+        for(unsigned x=0;x<w;++x) {
+            const auto* pixel=row.data()+std::size_t(x)*(bits/8);
+            dest[x*4]=pixel[0]; dest[x*4+1]=pixel[1]; dest[x*4+2]=pixel[2];
+            dest[x*4+3]=255; // BI_RGB's fourth byte is reserved, not alpha.
         }
     }
-    c.text(92,397,4,title,amber);
-    c.text(92,460,2,line1,ink);
-    c.text(92,490,2,line2,muted);
-    c.text(92,533,1,"NENHUM DADO DO JOGO INCLUIDO",muted);
+    return image;
+}
 
-    c.card(830,326,386,112);
-    c.text(854,350,2,"APRESENTACAO",muted);
-    c.text(854,385,3,"DIRECTX 12",teal);
-    c.card(830,454,386,114);
-    c.text(854,477,2,"CONTROLE",muted);
-    c.text(854,514,2,state.gamepad_connected ? "CONECTADO" : "NAO CONECTADO",
-           state.gamepad_connected ? teal : muted);
-    if (state.buttons) c.rect(1170,514,16,16,teal);
+void render_frontend(unsigned width,unsigned height,std::vector<std::uint8_t>& pixels,
+                     const FrontendState& state,const FrontendBackdrop* backdrop) {
+    if (!width || !height) { pixels.clear(); return; }
+    if(width>16384 || height>16384 ||
+       std::size_t(width)>std::numeric_limits<std::size_t>::max()/height/4)
+        throw std::length_error("frontend dimensions exceed supported bounds");
+    pixels.resize(std::size_t(width)*height*4);
+    const bool image=backdrop && backdrop->width && backdrop->height &&
+        backdrop->width<=max_image_dimension && backdrop->height<=max_image_dimension &&
+        backdrop->bgra.size()==std::size_t(backdrop->width)*backdrop->height*4;
+    const float cover=image ? std::max(float(width)/backdrop->width,float(height)/backdrop->height) : 1;
+    const float crop_x=image ? (backdrop->width*cover-width)*0.75f : 0;
+    const float crop_y=image ? (backdrop->height*cover-height)*0.32f : 0;
+    for(unsigned y=0;y<height;++y) for(unsigned x=0;x<width;++x) {
+        auto* p=pixels.data()+(std::size_t(y)*width+x)*4;
+        const float nx=float(x)/width, ny=float(y)/height;
+        p[0]=std::uint8_t(22+20*nx); p[1]=std::uint8_t(15+14*nx); p[2]=9; p[3]=255;
+        if(image) {
+            const float sx=std::clamp((x+crop_x+0.5f)/cover-0.5f,0.0f,float(backdrop->width-1));
+            const float sy=std::clamp((y+crop_y+0.5f)/cover-0.5f,0.0f,float(backdrop->height-1));
+            const unsigned ix=unsigned(sx), iy=unsigned(sy);
+            const unsigned jx=std::min(ix+1,backdrop->width-1), jy=std::min(iy+1,backdrop->height-1);
+            const float fx=sx-ix,fy=sy-iy;
+            auto sample=[&](unsigned xx,unsigned yy,unsigned c) {
+                return float(backdrop->bgra[(std::size_t(yy)*backdrop->width+xx)*4+c]);
+            };
+            const float alpha=sample(ix,iy,3)/255.0f;
+            for(unsigned c=0;c<3;++c) {
+                const float value=(sample(ix,iy,c)*(1-fx)+sample(jx,iy,c)*fx)*(1-fy)+
+                                  (sample(ix,jy,c)*(1-fx)+sample(jx,jy,c)*fx)*fy;
+                p[c]=std::uint8_t(value*alpha+p[c]*(1-alpha));
+            }
+        }
+        // Directional scrims preserve the artwork and keep every status readable.
+        const float left=0.90f*std::pow(std::max(0.0f,1-nx/0.82f),1.45f);
+        const float bottom=0.72f*std::clamp((ny-0.66f)/0.34f,0.0f,1.0f);
+        const float top=0.30f*std::clamp((0.16f-ny)/0.16f,0.0f,1.0f);
+        const float shade=1-(1-left)*(1-bottom)*(1-top);
+        for(unsigned c=0;c<3;++c) p[c]=std::uint8_t(p[c]*(1-shade)+dark[2-c]*shade);
+    }
+    Canvas c(width,height,pixels);
+    c.rect(48,42,4,24,amber);
+    c.text(64,53,11,"SR388 / MISSION LOG",ink,false,2.1f);
+    c.text(64,69,9,"DARKREIS / XBOX PORT",muted,false,1.4f);
+    c.text(1090,53,10,"UWP / X64",muted,false,1.8f);
+    c.rect(48,96,1184,1,line,0.45f);
 
-    c.rect(64,626,1152,1,border);
-    c.text(66,651,2,"MSR2DS / UWP X64",muted);
-    c.text(810,651,2,"BUILD DE DESENVOLVIMENTO",muted);
+    c.text(52,169,17,"METROID",amber,false,6);
+    c.text(44,246,80,"SAMUS",ink,true,1);
+    c.text(43,326,80,"RETURNS",ink,true,0.3f);
+    c.rect(48,351,46,3,amber);
+    c.rect(101,352,270,1,line,0.7f);
+    c.text(49,380,12,"UMA NOVA FRONTEIRA NO XBOX",muted,false,1.6f);
+
+    c.rect(48,436,514,140,dark,0.84f);
+    c.rect(48,436,3,140,amber);
+    c.corners(48,436,514,140,line);
+    c.text(70,462,10,"SISTEMA DE MISSAO",muted,false,2.6f);
+    const char* status="AGUARDANDO RUNTIME";
+    const char* detail="RUNTIME DO JOGO AINDA NAO INCLUIDO.";
+    const char* hint="SEUS ARQUIVOS DO JOGO SERAO NECESSARIOS.";
+    Color status_color=amber;
+    if(state.runtime_linked) {
+        if(state.runtime_status<0) {
+            status="INICIALIZACAO INTERROMPIDA";
+            detail="O RUNTIME ENCERROU COM ERRO.";
+            hint="CONSULTE OS LOGS NA PASTA LOCAL DO APP.";
+        } else if(state.runtime_status==2) {
+            status="SESSAO ENCERRADA";
+            detail="O RUNTIME FINALIZOU A EXECUCAO.";
+            hint="REABRA O APP PARA UMA NOVA SESSAO.";
+            status_color=muted;
+        } else if(state.runtime_status==1) {
+            status="AGUARDANDO SINAL DE VIDEO";
+            detail="RUNTIME INICIADO. NENHUM FRAME RECEBIDO.";
+            hint="A IMAGEM DO JOGO APARECERA AQUI.";
+            status_color=teal;
+        } else {
+            status="RUNTIME DISPONIVEL";
+            detail="A SESSAO DO JOGO AINDA NAO FOI INICIADA.";
+            hint="AGUARDANDO INICIALIZACAO DO RUNTIME.";
+            status_color=teal;
+        }
+    }
+    c.text(70,497,23,status,status_color);
+    c.text(70,527,12,detail,ink);
+    c.text(70,550,11,hint,muted);
+
+    // Static telemetry, not buttons or a fabricated loading/progress indicator.
+    c.rect(48,630,1184,50,dark,0.82f);
+    c.rect(48,630,1184,1,line,0.65f);
+    c.rect(68,650,7,7,state.gamepad_connected?teal:muted);
+    c.text(90,649,9,"CONTROLE",muted,false,1.5f);
+    c.text(90,668,13,state.gamepad_connected?"CONECTADO":"NAO CONECTADO",state.gamepad_connected?ink:muted);
+    if(state.gamepad_connected && state.buttons) c.rect(239,652,5,5,teal);
+    c.rect(411,642,1,26,line,0.7f);
+    c.text(433,650,9,"APRESENTACAO",muted,false,1.5f);
+    c.text(433,669,13,"DIRECTX 12",teal);
+    c.text(1001,660,10,"MSR2DS / PORT UWP",muted,false,1.2f);
 }
 }

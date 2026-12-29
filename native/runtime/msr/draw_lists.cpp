@@ -138,7 +138,7 @@ extern "C" void msr_draw_lists_install(void) {
         std::fprintf(stderr, "msr: level pieces: not this game's code, the 3DS's budget of 300 stays\n");
         return;
     }
-    if (std::getenv("PWR_NO_DRAW_LISTS")) return;   // A/B: the game's own builder
+    if (getenv("PWR_NO_DRAW_LISTS")) return;   // A/B: the game's own builder
     if (!rt_add_call_hook(Builder, BuilderHook) || !rt_add_call_hook(DrawLoop, DrawHook))
         std::fprintf(stderr, "msr: level pieces: no room for the hooks, the 3DS's budget of 300 stays\n");
 }

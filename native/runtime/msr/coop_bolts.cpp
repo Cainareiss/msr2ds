@@ -174,7 +174,7 @@ void Launch(CPU* c, u32 layer, const Shot& shot) {
 
 }   // namespace
 
-void BoltsReset() { coming.clear(); flying.clear(); kinds.clear(); launched.clear(); waiting = {}; trace = std::getenv("PWR_COOP_TRACE") != nullptr; }
+void BoltsReset() { coming.clear(); flying.clear(); kinds.clear(); launched.clear(); waiting = {}; trace = getenv("PWR_COOP_TRACE") != nullptr; }
 
 void BoltsMessage(const std::string& message, const std::string& area) {   // checked before any of it is used: it comes from another computer
     constexpr std::size_t Head = 1 + 4 * (3 + 6 + Flight.size() + MineWords.size());

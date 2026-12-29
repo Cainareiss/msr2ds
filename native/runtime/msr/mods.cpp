@@ -15,10 +15,10 @@
 #include "msr.h"
 #include "patch.h"
 #include "msr/cheats.h"
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
 #include <windows.h>
 #include <shellapi.h>
-#else
+#elif !defined(MSR_UWP_PACKAGED)
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -152,7 +152,7 @@ std::string Unreadable(const std::string& path, std::string* why) {
             if (e == std::errc::no_such_file_or_directory || e == std::errc::not_a_directory) continue;
             if (why) {
                 *why = e.message();
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
                 struct stat st{};
                 char text[96];
                 if (!stat(folder.c_str(), &st)) {
@@ -280,7 +280,7 @@ std::string TitleFolder() {
 }
 
 std::string AzaharModFolder() {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     if (const wchar_t* appdata = _wgetenv(L"APPDATA")) {
         const std::string path = S(fs::path(appdata) / "Azahar/load/mods" / TitleFolder()) + "/";
         if (!FindModFiles(path).empty()) return path;
@@ -494,7 +494,10 @@ const std::string& Booted() {
 }
 
 void OpenFolder(const std::string& path) {
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    (void)path;
+    std::fprintf(stderr, "msr: opening folders is unavailable in the UWP app container.\n");
+#elif defined(_WIN32)
     const std::wstring wide = P(path).make_preferred().wstring();
     ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else

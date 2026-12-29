@@ -412,7 +412,7 @@ void Request(u64 key) {
 // PWR_TEXPACK_TRACE: each texture of 128 px or more the packs are asked about, by the file name that replaces it
 // (and the alias's, when one of those names it)
 void Trace(u32 w, u32 h, int fmt, u64 hash, u64 key) {
-    static const bool on = std::getenv("PWR_TEXPACK_TRACE") != nullptr;
+    static const bool on = getenv("PWR_TEXPACK_TRACE") != nullptr;
     if (!on || (w < 128 && h < 128)) return;
     std::fprintf(stderr, "texpack: %s tex1_%ux%u_%016llX_%d.png", key ? "found  " : "no file", w, h,
                  static_cast<unsigned long long>(hash), fmt);
@@ -594,7 +594,7 @@ extern "C" void msr_textures_start(void) {
     return;
 #endif
     if (files.empty() || active) return;
-    sync_find = std::getenv("PWR_TEXPACK_SYNC") != nullptr;
+    sync_find = getenv("PWR_TEXPACK_SYNC") != nullptr;
     if (settings && *settings) {
         const int detail = static_cast<int>(MsrIni::File(settings).Number("native", "texture_detail", 1));
         detail_halvings = detail >= 4 ? 2 : detail >= 2 ? 1 : 0;

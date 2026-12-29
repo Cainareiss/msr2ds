@@ -319,7 +319,7 @@ void FromService(const std::string& j) {
         std::fprintf(stderr, "coop: game %s open on the room service (%.0f ms)%s; relay %s\n", Code2().c_str(), 1000 * (Now() - ws_at),
                      how.listed ? ", in the list of open games" : "", relay_ok ? "ready" : "not available");
         if (!relay_ok && !how.direct) { Fail("The private relay is not available right now: try again later."); return; }
-        if (const char* path = std::getenv("PWR_COOP_CODE_FILE")) {   // (tests: the one joining reads it)
+        if (const char* path = getenv("PWR_COOP_CODE_FILE")) {   // (tests: the one joining reads it)
             if (std::FILE* f = std::fopen(path, "wb")) { std::fprintf(f, "%s\n", code.c_str()); std::fclose(f); }
         }
     } else if (t == "resumed") {
@@ -635,7 +635,7 @@ std::vector<CoopRoom> coop_net_rooms() {
     if (!nr_available()) return {};
     const std::lock_guard<std::mutex> guard(lock);
     if (service.empty()) {
-        const char* other = std::getenv("PWR_COOP_SERVICE");
+        const char* other = getenv("PWR_COOP_SERVICE");
         service = other && *other ? other : ServiceDefault;
     }
     rooms_wanted = Now();
@@ -674,11 +674,11 @@ bool coop_net_open(const CoopLink& link) {
     if (!link.host && joining.empty()) { std::fprintf(stderr, "coop: that is no join code\n"); return false; }
     const std::lock_guard<std::mutex> guard(lock);
     how = link;
-    if (const char* d = std::getenv("MSR_COOP_DIRECT"); d && *d == '1') how.direct = true;
-    const char* other = std::getenv("PWR_COOP_SERVICE");
+    if (const char* d = getenv("MSR_COOP_DIRECT"); d && *d == '1') how.direct = true;
+    const char* other = getenv("PWR_COOP_SERVICE");
     service = other && *other ? other : ServiceDefault;
     lag_ms = loss_percent = 0;
-    if (const char* lag = std::getenv("PWR_COOP_LAG")) {
+    if (const char* lag = getenv("PWR_COOP_LAG")) {
         lag_ms = std::atoi(lag);
         if (const char* colon = std::strchr(lag, ':')) loss_percent = std::atoi(colon + 1);
     }

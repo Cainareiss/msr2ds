@@ -363,7 +363,7 @@ void Send(u32 command, bool family, double now) {
 void SuitFrame(double now) {
     {   // PWR_TEST_SUIT_SWITCH=<s>[,<s>...]: at those run times the Fusion suit setting flips, as the menu's toggle does
         // (the live switch's test: the stub, its addresses in each release)
-        static const char* list = std::getenv("PWR_TEST_SUIT_SWITCH");
+        static const char* list = getenv("PWR_TEST_SUIT_SWITCH");
         static double t0 = -1;
         static int done = 0;
         if (t0 < 0) t0 = now;
@@ -518,7 +518,7 @@ static void WatchSamus(double now) {
         presses = 0;
         return;
     }
-    if (static const char* test = std::getenv("PWR_TEST_MISSILES"); test) {
+    if (static const char* test = getenv("PWR_TEST_MISSILES"); test) {
         static const double began = now;
         static bool done = false;
         double at = 0;

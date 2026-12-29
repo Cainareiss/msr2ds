@@ -334,7 +334,7 @@ void Frame(CPU* c) {
             if (const std::string code = coop_net_clean_code(Trimmed(text)); !code.empty()) {
                 CoopLink link;
                 link.code = code;
-                link.direct = std::getenv("PWR_COOP_DIRECT") != nullptr;
+                link.direct = getenv("PWR_COOP_DIRECT") != nullptr;
                 Open(link);
                 join_file = nullptr;
             }
@@ -351,7 +351,7 @@ void Frame(CPU* c) {
         }
     }
     if ((!linking && echo <= 0) || k_abandoned()) return;
-    static const bool timed = std::getenv("PWR_COOP_TIMES") != nullptr;
+    static const bool timed = getenv("PWR_COOP_TIMES") != nullptr;
     const double from = Now();
     Tick(c);
     if (!timed) return;
@@ -367,11 +367,11 @@ void Frame(CPU* c) {
 }   // namespace
 
 extern "C" void msr_coop_install(void) {
-    if (std::getenv("PWR_COOP_OFF")) return;   // (tests: what its hooks cost a game without co-op)
-    console = std::getenv("PWR_COOP_CONSOLE");
-    if (const char* frames = std::getenv("PWR_COOP_ECHO")) echo = std::atoi(frames);
-    const char* host = std::getenv("PWR_COOP_HOST");
-    const char* join = std::getenv("PWR_COOP_JOIN");
+    if (getenv("PWR_COOP_OFF")) return;   // (tests: what its hooks cost a game without co-op)
+    console = getenv("PWR_COOP_CONSOLE");
+    if (const char* frames = getenv("PWR_COOP_ECHO")) echo = std::atoi(frames);
+    const char* host = getenv("PWR_COOP_HOST");
+    const char* join = getenv("PWR_COOP_JOIN");
     if (!GameFits()) { std::fprintf(stderr, "coop: not available: a mod changed the game's code, or this release lacks some of it\n"); return; }
     if (!rt_add_call_hook(FrameLimiter, Frame)) { std::fprintf(stderr, "coop: no hook left\n"); return; }
     if (local_role() == LOCAL_PLAYER2) {   // player 2's game on this computer
@@ -381,14 +381,14 @@ extern "C" void msr_coop_install(void) {
     } else if (host) {   // (the tests' pair)
         CoopLink link;
         link.host = true;
-        link.direct = std::getenv("PWR_COOP_DIRECT") != nullptr;
-        if (const char* listed = std::getenv("PWR_COOP_PUBLIC")) { link.listed = true; link.name = listed; }
+        link.direct = getenv("PWR_COOP_DIRECT") != nullptr;
+        if (const char* listed = getenv("PWR_COOP_PUBLIC")) { link.listed = true; link.name = listed; }
         Open(link);
     } else if (join) {
-        join_file = std::getenv("PWR_COOP_CODE_FILE");
-    } else if (const char* role = std::getenv("MSR_COOP"); role && std::string(role) == "local") {   // (main.c starts player 2's game: local_coop.cpp)
+        join_file = getenv("PWR_COOP_CODE_FILE");
+    } else if (const char* role = getenv("MSR_COOP"); role && std::string(role) == "local") {   // (main.c starts player 2's game: local_coop.cpp)
     } else if (role && *role) {   // the launcher's (coop_menu.cpp)
-        const auto env = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
+        const auto env = [](const char* name) { const char* v = getenv(name); return std::string(v ? v : ""); };
         CoopLink link;
         link.host = std::string(role) == "host";
         link.code = env("MSR_COOP_CODE");

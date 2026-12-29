@@ -54,8 +54,12 @@
 #include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
+#ifdef MSR_UWP_PACKAGED
+#include "../../uwp/runtime_platform.h"
+#else
 #include <psapi.h>   /* the memory line (K32GetProcessMemoryInfo) */
 #include <timeapi.h>
+#endif
 #else
 #include <sys/resource.h>
 #include <unistd.h>
@@ -269,7 +273,7 @@ static double now_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t
    apart by a frame every few seconds, which a mailbox swapchain shows as a frame dropped or repeated (a hitch every ~7 s).
    Windows (DWM) gives the refresh period and the time of the last vblank. PWR_NO_DISPLAY_SYNC=1: the host clock. */
 int video_vblank_timing(double *period, double *vblank);   /* video.c: the display's vblanks from the presents (#108) */
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
 #include <dwmapi.h>
 static int display_timing(double *period, double *vblank) {
     DWM_TIMING_INFO ti; memset(&ti, 0, sizeof ti); ti.cbSize = sizeof ti;
@@ -490,7 +494,12 @@ static void gpu_lost_end(const char *how, int message) {
     log_finish(how);   /* the log's last line (log.c) */
     fflush(NULL);
     if (message && !quiet) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "msr-native: the graphics stopped", text, NULL);
+#ifdef MSR_UWP_PACKAGED
+    main_exit(1);
+    return;
+#else
     _exit(1);
+#endif
 }
 
 static void *watchdog(void *arg) {
@@ -546,7 +555,9 @@ static void watchdog_start(void) {
 /* Windows: main has returned and the C runtime's exit is under way. Its static destructors run while the game's threads
    still execute (Linux and Android leave with _exit instead, main): one of them can then fault in the recompiled code's
    lookup (dispatch.cpp, its tables gone), which the log does not report, as before the crash report existed. */
-#ifdef _WIN32
+#if defined(MSR_UWP_PACKAGED)
+static volatile int g_teardown;
+#elif defined(_WIN32)
 static volatile int g_teardown;
 static void log_flush_on_abort(int sig) { (void)sig; fprintf(stderr, "native: aborted\n"); stages_print(); fflush(stderr); log_crash_sync(); }
 /* Where an address is, for the crash report: its module + offset (addr2line -e <module> <offset> for this program's own),
@@ -696,7 +707,7 @@ static void log_buffered(void) {
     watchdog_start();
 #ifndef _WIN32
     crash_report();   /* with an unbuffered log too */
-#else
+#elif !defined(MSR_UWP_PACKAGED)
     signal(SIGABRT, log_flush_on_abort);
     SetUnhandledExceptionFilter(log_flush_on_crash);
 #endif
@@ -710,7 +721,9 @@ int msr_launcher_direct(void);
 /* ---- what a slow computer is short of, in the log players send (2026-11-06) ---- */
 /* the process's processor time, all its threads, in seconds */
 static double process_cpu_s(void) {
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    return -1; /* This diagnostic is not collected in the UWP sandbox. */
+#elif defined(_WIN32)
     FILETIME created, ended, kernel, user;
     if (!GetProcessTimes(GetCurrentProcess(), &created, &ended, &kernel, &user)) return 0;
     ULARGE_INTEGER k, u; k.LowPart = kernel.dwLowDateTime; k.HighPart = kernel.dwHighDateTime;
@@ -723,7 +736,9 @@ static double process_cpu_s(void) {
 }
 static void cpu_name(char *out, size_t n) {
     out[0] = 0;
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    snprintf(out, n, "UWP x64");
+#elif defined(_WIN32)
     HKEY key; DWORD size = (DWORD)n - 1;
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &key) == ERROR_SUCCESS) {
         if (RegQueryValueExA(key, "ProcessorNameString", NULL, NULL, (LPBYTE)out, &size) == ERROR_SUCCESS) out[size < n ? size : n - 1] = 0;
@@ -745,8 +760,10 @@ static void cpu_name(char *out, size_t n) {
     size_t len = strlen(out); while (len && out[len - 1] == ' ') out[--len] = 0;   /* Windows pads it */
     if (!out[0]) snprintf(out, n, "an unknown processor");
 }
-double memory_gb(void) {   /* the computer's (tex_budget.c too) */
-#ifdef _WIN32
+double memory_gb(void) {   /* UWP uses the app budget, not host physical RAM. */
+#ifdef MSR_UWP_PACKAGED
+    return (double)msr_platform_memory_limit() / 1073741824.0;
+#elif defined(_WIN32)
     MEMORYSTATUSEX m; memset(&m, 0, sizeof m); m.dwLength = sizeof m;
     return GlobalMemoryStatusEx(&m) ? (double)m.ullTotalPhys / 1073741824.0 : 0;
 #else
@@ -754,8 +771,11 @@ double memory_gb(void) {   /* the computer's (tex_budget.c too) */
     return pages > 0 && size > 0 ? (double)pages * (double)size / 1073741824.0 : 0;
 #endif
 }
-static double memory_free_gb(void) {   /* what the computer has left at the start (#70: a laptop with 3.7 GB) */
-#ifdef _WIN32
+static double memory_free_gb(void) {
+#ifdef MSR_UWP_PACKAGED
+    const uint64_t limit = msr_platform_memory_limit(), used = msr_platform_memory_used();
+    return (double)(limit > used ? limit - used : 0) / 1073741824.0;
+#elif defined(_WIN32)
     MEMORYSTATUSEX m; memset(&m, 0, sizeof m); m.dwLength = sizeof m;
     return GlobalMemoryStatusEx(&m) ? (double)m.ullAvailPhys / 1073741824.0 : 0;
 #elif defined(__linux__)
@@ -769,7 +789,9 @@ static double memory_free_gb(void) {   /* what the computer has left at the star
 }
 /* the processor's vector extensions, for the reports from older processors */
 static const char *cpu_features(void) {
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#if defined(MSR_UWP_PACKAGED)
+    return "x64 SSE2 baseline";
+#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
     __builtin_cpu_init();
     return __builtin_cpu_supports("avx2") ? "AVX2 yes" : __builtin_cpu_supports("avx") ? "AVX2 no (AVX yes)" : "AVX2 no, AVX no";
 #elif defined(__aarch64__)
@@ -866,6 +888,7 @@ static void load_line(double seconds, unsigned game_frames, double frame_max_ms,
     extern volatile uint64_t g_k_frame_idle_ns; extern int g_k_frame_thread; extern unsigned long long g_gx_busy_ns, g_vk_gpu_us;
     static uint64_t idle0; static unsigned long long gx0, gpu0; static double cpu0 = -1;
     const double cpu = process_cpu_s();
+    if (cpu < 0) return; /* CPU-time diagnostics unavailable on this platform. */
     const uint64_t idle = g_k_frame_idle_ns; const unsigned long long gx = g_gx_busy_ns, gpu = g_vk_gpu_us;
     const int first = cpu0 < 0;
     const double threads_busy = (cpu - cpu0) / seconds, idle_s = (double)(idle - idle0) / 1e9;
@@ -986,7 +1009,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 #endif
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     {   /* a window program: from a console without a redirection, the log goes to that console */
         HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
         if (argc > 1 && (h == NULL || h == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) freopen("CONOUT$", "w", stderr);
@@ -1020,7 +1043,7 @@ int main(int argc, char **argv) {
     const char *dump = getenv("MSR_DUMP"), *module = NULL, *settings = NULL;
     static char game_path[4096], module_path[4096], save_path[4096];
     settings_file(&scale);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     timeBeginPeriod(1);   /* sleeps (the 60 Hz loop, the DSP clock's ~5 ms ticks) otherwise round up to the 15.6 ms tick */
 #endif
     for (int i = 1; i < argc; i++) {
@@ -1370,6 +1393,10 @@ int main(int argc, char **argv) {
                 if (avail >= 0) fprintf(stderr, "native: memory: this program %ld MB resident; the device %ld of %ld MB available\n", rss_mb, avail >> 10, total >> 10);
                 else fprintf(stderr, "native: memory: this program %ld MB resident\n", rss_mb);
             }
+#elif defined(MSR_UWP_PACKAGED)
+            fprintf(stderr, "native: app memory: %llu of %llu MB used\n",
+                (unsigned long long)(msr_platform_memory_used() >> 20),
+                (unsigned long long)(msr_platform_memory_limit() >> 20));
 #elif defined(_WIN32)
             {   /* memory (#70: a laptop with 3.7 GB slowed down, then crashed): what this program has committed and holds in
                    RAM, and what the computer has left of its RAM and of its commit limit (RAM and page file, which integrated
@@ -1414,7 +1441,7 @@ int main(int argc, char **argv) {
                 }
                 if (getenv("PWR_TEST_CRASH") && t - t0 >= atof(getenv("PWR_TEST_CRASH"))) {   /* a crash on purpose at that run time: the crash report's test */
                     fprintf(stderr, "native: PWR_TEST_CRASH: crashing on purpose\n");
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
                     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);   /* (no Windows dialog over the desktop) */
 #endif
                     *(volatile int *)(uintptr_t)8 = 1;

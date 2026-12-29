@@ -644,7 +644,7 @@ extern "C" int msr_overlay_event(const SDL_Event* e, float sx, float sy) {
         }
     }
     const bool visible = O().Visible();
-    static const bool trace = std::getenv("PWR_INPUT_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_INPUT_TRACE") != nullptr;
     if (trace && (e->type == SDL_EVENT_MOUSE_MOTION || e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP)) {
         std::fprintf(stderr, "overlay: mouse event %#x at %.0f,%.0f (visible %d)\n", e->type,
                      e->type == SDL_EVENT_MOUSE_MOTION ? e->motion.x : e->button.x,
@@ -736,7 +736,7 @@ extern "C" void msr_overlay_frame(void) {
             keyboard = typing;
             if (typing ? !SDL_StartTextInput(video_window()) : !SDL_StopTextInput(video_window()))
                 std::fprintf(stderr, "overlay: typed text %s: %s\n", typing ? "on" : "off", SDL_GetError());
-            else if (std::getenv("PWR_INPUT_TRACE"))
+            else if (getenv("PWR_INPUT_TRACE"))
                 std::fprintf(stderr, "overlay: typed text %s (SDL: %d)\n", typing ? "on" : "off", SDL_TextInputActive(video_window()));
         }
     }

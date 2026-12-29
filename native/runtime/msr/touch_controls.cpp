@@ -67,7 +67,7 @@ int Setting() {   // 0 off, 1 auto, 2 on
     return msr_settings_touch_controls();
 }
 bool MouseTest() {
-    static const bool on = std::getenv("PWR_TOUCH_MOUSE") != nullptr;
+    static const bool on = getenv("PWR_TOUCH_MOUSE") != nullptr;
     return on;
 }
 
@@ -221,7 +221,7 @@ static void TestFingers() {
     static double t0;
     static int next;   // the script's entries done
     if (state < 0) {
-        script = std::getenv("PWR_TEST_TOUCH_CONTROLS");
+        script = getenv("PWR_TEST_TOUCH_CONTROLS");
         state = script != nullptr;
         t0 = static_cast<double>(SDL_GetPerformanceCounter()) / static_cast<double>(SDL_GetPerformanceFrequency());
     }

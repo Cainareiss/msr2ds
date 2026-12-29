@@ -140,7 +140,7 @@ void msr_room_note(u32 camera) {
     if (first) now.shown = 1.f;
     rooms.push_back(std::move(now));
     if (rooms.size() > 4) rooms.erase(rooms.begin());
-    static const bool trace = std::getenv("PWR_ROOM_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_ROOM_TRACE") != nullptr;
     if (trace) {
         const Room& r = rooms.back();
         std::fprintf(stderr, "msr: room %08x at %08x: %u points, %g..%g x %g..%g\n", r.name, r.at, static_cast<unsigned>(r.points.size()),

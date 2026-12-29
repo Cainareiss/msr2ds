@@ -46,7 +46,7 @@ u32 Held(u32 owner, u32 offset) {
 
 namespace {
 int Found(int found) {   // PWR_MSR_TRACE: each time the marker comes from the game or stops
-    static const bool trace = std::getenv("PWR_MSR_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_MSR_TRACE") != nullptr;
     static int last = -1;
     if (trace && found != last) std::fprintf(stderr, "msr: minimap: %s\n", found ? "the game's marker" : "no marker from the game");
     last = found;
@@ -98,7 +98,7 @@ extern "C" int msr_map_focus(void) {
     if (!minimap || !Valid(minimap + 0x290) || rd32(minimap) != MinimapVtable) return 0;
     // PWR_TEST_DNA_SCAN=<s>: that long into play, the minimap set going for 3 s as the scanner sets it (0x51053C: the flags,
     // the time, its rate 1 / time), no area's last Metroid needed (it pans to wherever its target was)
-    static const char* test = std::getenv("PWR_TEST_DNA_SCAN");
+    static const char* test = getenv("PWR_TEST_DNA_SCAN");
     if (test) {
         static int frames = 0;
         if (++frames == static_cast<int>(std::atof(test) * 60.f)) {

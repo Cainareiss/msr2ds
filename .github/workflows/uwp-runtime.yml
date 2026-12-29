@@ -22,3 +22,93 @@ jobs:
             uwp/
             license.txt
           retention-days: 3
+
+  # Job fragment for the UWP workflow. This compiles actual native runtime sources
+  # and links them into the UWP host; no runtime_link_probe target is involved.
+  windows-runtime-real:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: facebook/zstd
+          ref: v1.5.7
+          path: .ci-deps/zstd
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: v1.3.290
+          path: .ci-deps/vulkan
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: madler/zlib
+          ref: v1.3.1
+          path: .ci-deps/zlib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: pnggroup/libpng
+          ref: v1.6.50
+          path: .ci-deps/png
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Compile and link real runtime into UWP Direct3D 12 host
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Directory |
+            Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            Select-Object -First 1 -ExpandProperty Name
+          if (-not $sdk) { throw "Windows SDK was not found" }
+          & ./uwp/build_runtime.ps1 -WindowsSdkVersion $sdk -ZstdSource .ci-deps/zstd `
+            -VulkanHeaders .ci-deps/vulkan -ZlibSource .ci-deps/zlib -PngSource .ci-deps/png
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $props = Join-Path $env:GITHUB_WORKSPACE 'build-uwp-runtime\msr-uwp-runtime-Release.props'
+          $out = "$env:GITHUB_WORKSPACE\build-uwp-real-host\bin\"
+          $obj = "$env:GITHUB_WORKSPACE\build-uwp-real-host\obj\"
+          msbuild uwp/MSR-UWP.vcxproj /m /t:Rebuild /p:Configuration=Release /p:Platform=x64 `
+            "/p:WindowsTargetPlatformVersion=$sdk" "/p:MSRRuntimeProps=$props" "/p:OutDir=$out" "/p:IntDir=$obj" `
+            /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false /bl:uwp-real-host.binlog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Audit final executable imports
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "Visual C++ tools were not found" }
+          $tools = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $dumpbin = Join-Path $tools.FullName 'bin\Hostx64\x64\dumpbin.exe'
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-uwp-real-host\bin\MSR-UWP.exe'
+          $imports = & $dumpbin /imports $exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $imports | Set-Content uwp-real-host-imports.txt
+          $text = $imports -join "`n"
+          if ($text -notmatch '(?im)^\s*d3d12\.dll\s*$') { throw "The host has no Direct3D 12 import" }
+          if ($text -match '(?im)^\s*(d3d11|d3d10|d3d9|vulkan-1|opengl32|SDL3|libwinpthread-1)\.dll\s*$') {
+            throw "The host imports a forbidden graphics or desktop platform backend"
+          }
+          if ($text -match '\b(CreateProcess[AW]|ShellExecute(?:Ex)?[AW]|AddVectoredExceptionHandler)\b') {
+            throw "The linked runtime still imports an unsupported desktop service"
+          }
+          Write-Host "Direct imports checked. This does not replace AppContainer or hardware execution tests."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-uwp-runtime-build
+          path: |
+            build-uwp-runtime/**/*.lib
+            build-uwp-runtime/*.binlog
+            build-uwp-runtime/*.props
+            build-uwp-runtime/msr-uwp-link-*.txt
+            build-uwp-runtime/CMakeFiles/CMakeConfigureLog.yaml
+            build-uwp-runtime/CMakeCache.txt
+            build-uwp-real-host/bin/**
+            uwp-real-host.binlog
+            uwp-real-host-imports.txt
+          if-no-files-found: warn

@@ -398,7 +398,7 @@ int AnchorAt(const std::vector<MsrGuiItem>& items, float tx, float ty) {
 std::vector<MsrGuiItem> gui_now, gui_last, gui_minimap;
 // PWR_GUI_COPY=1: the touch screen's copy drawn instead, to compare the two (the footer's D-pad still works)
 bool GuiCopy() {
-    static const bool copy = std::getenv("PWR_GUI_COPY") != nullptr;
+    static const bool copy = getenv("PWR_GUI_COPY") != nullptr;
     return copy;
 }
 
@@ -926,7 +926,7 @@ void Consume(const BC::Image& image, s64 now) {
             // picture: the lit slot, grayed too (Morph Ball: the beam can still be changed), unclear: as it was
             int morph = -1;
             const int beam = msr_samus_beam(&morph);
-            static const bool trace = std::getenv("PWR_INPUT_TRACE") != nullptr;
+            static const bool trace = getenv("PWR_INPUT_TRACE") != nullptr;
             static int traced_beam = -2, traced_morph = -2;
             if (trace && (beam != traced_beam || morph != traced_morph)) {
                 std::fprintf(stderr, "msr: HUD: beam %d, Morph Ball %d (the picture: lit %d, grayed %d)\n", beam, morph,
@@ -942,7 +942,7 @@ void Consume(const BC::Image& image, s64 now) {
         // lit, for msr_trigger's missile choice. Standing, Missile or Super Missile is lit and the Power Bomb's slot dim;
         // in Morph Ball the game lights the Power Bomb's by itself.
         if (st.r_down_us >= 0 && now - st.r_down_us >= MissileSlotsUs) {
-            static const bool trace = std::getenv("PWR_INPUT_TRACE") != nullptr;
+            static const bool trace = getenv("PWR_INPUT_TRACE") != nullptr;
             if (trace && result.beams.lit >= 0 && result.beams.lit != st.missile_lit)
                 std::fprintf(stderr, "msr: missiles: slot %d lit (%.2f s into R)\n", result.beams.lit, (now - st.r_down_us) / 1e6);
             if (result.beams.lit >= 0) st.missile_lit = result.beams.lit;
@@ -1056,7 +1056,7 @@ void Consume(const BC::Image& image, s64 now) {
     }
     if (held) {
         const bool page_held = st.page_frames >= 3 && now - st.page_since_us >= 80'000;
-        static const bool trace = std::getenv("PWR_MSR_TRACE") != nullptr;   // PWR_MSR_TRACE: the published states
+        static const bool trace = getenv("PWR_MSR_TRACE") != nullptr;   // PWR_MSR_TRACE: the published states
         if (trace && (P::bottom.load() != state || (page_held && P::page.load() != page)))
             std::fprintf(stderr, "msr: bottom %d page %d%s\n", state, page_held ? page : P::page.load(),
                          menu_new && unasked ? " (no Start)" : "");
@@ -1992,7 +1992,7 @@ bool tap_missile = false;   // the tap is a missile choice: it ends when R comes
 extern "C" uint32_t input_buttons(void);   // input.c: the buttons as the game gets them (HID bits, R = 0x100)
 
 extern "C" void msr_trigger(int which) {
-    static const bool trace = std::getenv("PWR_INPUT_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_INPUT_TRACE") != nullptr;
     if (trace) std::fprintf(stderr, "msr: trigger %d (bottom %d, slots %d lit %d, missile lit %d)\n", which, P::bottom.load(),
                             P::beam_slots.load(), P::beam_slot.load(), st.missile_lit);
     if (static_cast<P::Bottom>(P::bottom.load()) != P::Bottom::Hud) return;
@@ -2153,7 +2153,7 @@ int PauseInput(uint32_t* buttons, uint32_t dpad, int* take, int* cx, int* cy, in
     }
     // a page shows: its own button chosen, unless it is the one just left (a moment's change of the reading)
     if (state.page != pause_page && !tapping) {
-        static const bool trace = std::getenv("PWR_MSR_TRACE") != nullptr;
+        static const bool trace = getenv("PWR_MSR_TRACE") != nullptr;
         if (trace) std::fprintf(stderr, "msr: pause D-pad page %d (%d buttons)%s\n", state.page, state.count,
                                 state.page == 1 || state.page == 2 ? ": the D-pad is the port's" : "");
         if (state.page == 0) {

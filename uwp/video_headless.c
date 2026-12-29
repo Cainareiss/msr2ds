@@ -6,6 +6,9 @@
 #include "runtime_api.h"
 #include "msr/msr.h"
 #include <vulkan/vulkan.h> /* types for the disabled Vulkan backend's link interface */
+#ifdef MSR_UWP_PACKAGED
+#include <SDL3/SDL.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -67,7 +70,13 @@ int video_frame(void) {
     return 1;
 }
 const char *video_end_reason(void) { return end_reason; }
-void video_shutdown(void) { update_triggers(0); }
+void video_shutdown(void) {
+    update_triggers(0);
+#ifdef MSR_UWP_PACKAGED
+    // main has already stopped the DSP thread from querying this stream.
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+#endif
+}
 void video_explain(const char *log) { fprintf(stderr, "UWP bridge: see %s\n", log ? log : "log"); }
 void video_keep_crashed_log(const char *log) { (void)log; }
 int video_game_ended_opening(void) { return 0; }

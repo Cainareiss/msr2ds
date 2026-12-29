@@ -1003,6 +1003,9 @@ static int nregions;
 void k_add_region(uint32_t base, uint32_t size, uint32_t perm, uint32_t state) {
     size = (size + 0xfff) & ~0xfffu;
     if (!size) return;
+#ifdef MSR_UWP_PACKAGED
+    rt_mem_commit(base, size);
+#endif
     for (int i = 0; i < nregions; i++)          /* grow an allocation that continues one */
         if (regions[i].base + regions[i].size == base && regions[i].state == state && regions[i].perm == perm) { regions[i].size += size; return; }
     if (nregions < MAX_REGIONS) regions[nregions++] = (Region){ base, size, perm, state };
@@ -1115,7 +1118,7 @@ int k_power_saving(void) { return power_saving; }
 void k_sleep_ns(int64_t ns) {
     if (ns <= 0) return;
     uint64_t end = now_ns() + (uint64_t)ns;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     static __thread HANDLE timer; static __thread int tried;
     if (!tried) { tried = 1; timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS); }
     const int64_t loop = power_saving && timer ? 0 : 1000000;   /* without the high-resolution timer (before Windows 10 1803) Sleep is too coarse */
@@ -1134,7 +1137,7 @@ void k_sleep_ns(int64_t ns) {
 }
 
 int k_cpu_threads(void) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     return n ? (int)n : 1;
 #else
@@ -1148,7 +1151,7 @@ int k_cpu_threads(void) {
    meanwhile) and cache saves. On a processor with threads to spare this changes nothing; on one with few, the game's
    threads run first. */
 void k_background_thread(void) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #elif defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);

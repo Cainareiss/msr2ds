@@ -56,7 +56,7 @@ u32 DeviceOf(int sdl_type) {
 u32 Forced() {
     static int forced = -1;
     if (forced < 0) {
-        const char* e = std::getenv("MSR_BUTTON_ICONS");
+        const char* e = getenv("MSR_BUTTON_ICONS");
         forced = !e ? 0 : !std::strcmp(e, "xbox") ? G::Xbox : !std::strcmp(e, "playstation") || !std::strcmp(e, "ps") ? G::PlayStation
                  : !std::strcmp(e, "nintendo") ? G::Nintendo : !std::strcmp(e, "keyboard") ? G::Keyboard : 0;
     }
@@ -252,7 +252,7 @@ extern "C" void msr_input_bindings_changed(void) {
 extern "C" void msr_buttons_state(int input, int icons) {
     const bool in = menu_input.exchange(input != 0) != (input != 0), ic = menu_icons.exchange(icons != 0) != (icons != 0);
     if (!in && !ic) return;
-    static const bool trace = std::getenv("PWR_MSR_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_MSR_TRACE") != nullptr;
     if (trace) std::fprintf(stderr, "msr: buttons: %s layout, icons %s\n", input ? "menus'" : "play", icons ? "menus'" : "play");
     const u32 dev = G::device.load();
     if (ic && dev != G::Unknown) Apply(dev);
@@ -275,7 +275,7 @@ extern "C" int msr_menu_confirm_right(void) { return confirm_right.load() ? 1 : 
 // sheet's size that are not it (a sheet of another release).
 extern "C" int msr_glyph_sheet(const uint8_t* level0, uint32_t w, uint32_t h, int fmt) {
     static const int bits[16] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8, 0, 0};
-    static const bool trace = std::getenv("PWR_MSR_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_MSR_TRACE") != nullptr;
     for (std::size_t i = 0; i < G::Sheets.size(); ++i) {
         const auto& sheet = G::Sheets[i];
         if (w != sheet.width || h != sheet.height || static_cast<u32>(fmt) != sheet.format) continue;

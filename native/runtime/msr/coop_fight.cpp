@@ -191,7 +191,7 @@ void Repeat(CPU* c, const Shot& shot) {
 }   // namespace
 
 void FightStart() {
-    trace = std::getenv("PWR_COOP_TRACE") != nullptr;
+    trace = getenv("PWR_COOP_TRACE") != nullptr;
     for (const GameAddr& at : Fires) {
         if (!u32{at} || (rd32(at) >> 16) != 0xE92D) { std::fprintf(stderr, "coop: the guns are not this game's: the partner's shots are left out\n"); return; }
     }

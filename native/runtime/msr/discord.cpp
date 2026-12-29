@@ -23,9 +23,9 @@
 #include <string>
 #include <thread>
 #include <vector>
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
 #include <windows.h>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(MSR_UWP_PACKAGED)
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -33,7 +33,9 @@
 #include <unistd.h>
 #endif
 #include "msr.h"
+#if !defined(__ANDROID__) && !defined(MSR_UWP_PACKAGED)
 #include "msr/overlay.h"
+#endif
 
 #ifndef MSR_NATIVE_VERSION
 #define MSR_NATIVE_VERSION "dev"
@@ -83,7 +85,7 @@ std::string ScenarioOf(const char* path) {
     return std::string(slash + 1) == name + ".pkg" ? name : std::string{};
 }
 
-#if !defined(__ANDROID__)
+#if !defined(__ANDROID__) && !defined(MSR_UWP_PACKAGED)
 
 // The game's own names for the areas: its English text table (system/localization/us_english.txt, "BTXT": a key, then
 // its UTF-16 text, each ended by a zero), read once in the game; the launcher and a table without them keep AreaNames.
@@ -166,7 +168,7 @@ struct Connection {
         // the runtime folder, else the temporary ones; the app there, or as Flatpak (Discord, Vesktop) or Snap runs it
         std::vector<std::string> bases;
         for (const char* var : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"})
-            if (const char* v = std::getenv(var); v && *v) bases.emplace_back(v);
+            if (const char* v = getenv(var); v && *v) bases.emplace_back(v);
         bases.emplace_back("/tmp");
         static constexpr const char* Subfolders[] = {"", "app/com.discordapp.Discord/", "app/dev.vencord.Vesktop/",
                                                      "snap.discord/", ".flatpak/com.discordapp.Discord/xdg-run/",
@@ -457,7 +459,7 @@ void Change(const std::function<void(Wanted&)>& edit) {
     wake.notify_one();
 }
 
-#endif // !__ANDROID__
+#endif // desktop Discord IPC
 
 } // namespace
 
@@ -466,7 +468,8 @@ extern "C" const char* msr_scenario_area(const char* scenario) {
     return area < 0 ? nullptr : AreaNames[area];
 }
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || defined(MSR_UWP_PACKAGED)
+// A UWP app cannot connect to the desktop Discord client IPC endpoint.
 extern "C" void msr_discord_start(int) {}
 extern "C" void msr_discord_hold(int) {}
 extern "C" void msr_discord_scenario(const char*) {}
@@ -475,7 +478,7 @@ extern "C" void msr_discord_stop(void) {}
 #else
 
 extern "C" void msr_discord_start(int launcher) {
-    if (!*MSR_DISCORD_APP_ID || std::getenv("MSR_NO_DISCORD")) return;   // (a build without an application; tests)
+    if (!*MSR_DISCORD_APP_ID || getenv("MSR_NO_DISCORD")) return;   // (a build without an application; tests)
     std::scoped_lock hold{lock};
     if (started) return;
     started = true;

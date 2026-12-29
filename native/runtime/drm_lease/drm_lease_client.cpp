@@ -276,7 +276,7 @@ bool DrmLeaseClient::Acquire(const std::string& connector_name, bool internal_on
     // X11, and provide the compositor socket via GAMESCOPE_WAYLAND_DISPLAY.
     // Prefer it: with WAYLAND_DISPLAY unset, the default connection could
     // reach an outer compositor that does not lease.
-    if (const char* gamescope_display = std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
+    if (const char* gamescope_display = getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
         display = wl_display_connect(gamescope_display);
     }
     if (!display) {

@@ -19,7 +19,9 @@
 // The control block is made by player 1's game, the block of pictures by player 2's (a new one for each size). On
 // Windows they are named sections, gone with the last game; on Linux files in /dev/shm and on macOS POSIX shared memory,
 // whose names are removed as soon as both games have them.
+#if !defined(__ANDROID__) && !defined(MSR_UWP_PACKAGED)
 #include <SDL3/SDL.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -33,9 +35,9 @@
 #include <random>
 #include <string>
 #include <vector>
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
 #include <windows.h>
-#elif !defined(__ANDROID__)
+#elif !defined(__ANDROID__) && !defined(MSR_UWP_PACKAGED)
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
@@ -52,6 +54,7 @@ extern char** environ;
 #endif
 #endif
 #include "../local_coop.h"
+#if !defined(__ANDROID__) && !defined(MSR_UWP_PACKAGED)
 #include "coop_menu.h"
 #include "msr.h"
 #include "msr/presentation.h"
@@ -67,8 +70,9 @@ int pica_vk_preload_progress(int* built, int* total);
 void main_exit(int code);
 void main_set_frame_rate(int fps);
 }
+#endif
 
-#ifdef __ANDROID__   // one program at a time there
+#if defined(__ANDROID__) || defined(MSR_UWP_PACKAGED) // no child game process in an app container
 extern "C" {
 int local_role(void) { return LOCAL_NONE; }
 int local_prepare(int, char**) { return LOCAL_NONE; }
@@ -121,7 +125,7 @@ namespace {
 double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 fs::path Path(const std::string& text) { return fs::path(std::u8string(text.begin(), text.end())); }
 std::string Text(const fs::path& path) { const std::u8string s = path.u8string(); return std::string(s.begin(), s.end()); }
-std::string Env(const char* name) { const char* v = std::getenv(name); return v ? v : ""; }
+std::string Env(const char* name) { const char* v = getenv(name); return v ? v : ""; }
 void SetEnv(const char* name, const std::string& value) {   // empty: removed
 #ifdef _WIN32
     _putenv_s(name, value.c_str());

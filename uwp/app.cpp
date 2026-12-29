@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
+#include <wincodec.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.ApplicationModel.h>
@@ -13,14 +14,15 @@
 #include <winrt/Windows.UI.Core.h>
 #include "frame_bridge.h"
 #include "frontend.h"
+#include <winrt/Windows.Storage.h>
 #ifdef MSR_UWP_RUNTIME_LINKED
 #include "runtime_session.h"
-#include <winrt/Windows.Storage.h>
 #endif
 #include <algorithm>
 #include <cstring>
 #include <limits>
 #include <vector>
+#include <utility>
 
 using namespace winrt;
 using namespace Windows::ApplicationModel::Core;
@@ -57,6 +59,37 @@ class Host : public implements<Host, IFrameworkView> {
     bool visible = true, closed = false, resize = true, active = false;
     bool focused = true, suspended = false, gamepad_connected = false;
     std::vector<std::uint8_t> pixels;
+    platform::FrontendBackdrop backdrop;
+    platform::FrontendState frontend_state{};
+    bool frontend_valid = false;
+    unsigned frontend_width = 0, frontend_height = 0;
+
+    void load_backdrop() {
+        // WIC decodes once on the CPU. Presentation remains exclusively D3D12.
+        com_ptr<IWICImagingFactory2> imaging;
+        check_hresult(CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER,
+            guid_of<IWICImagingFactory2>(), imaging.put_void()));
+        const auto folder = Windows::ApplicationModel::Package::Current().InstalledLocation().Path();
+        const auto path = folder + L"\\Assets\\mission.png";
+        com_ptr<IWICBitmapDecoder> decoder;
+        check_hresult(imaging->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+            WICDecodeMetadataCacheOnLoad, decoder.put()));
+        com_ptr<IWICBitmapFrameDecode> frame;
+        check_hresult(decoder->GetFrame(0, frame.put()));
+        UINT w = 0, h = 0;
+        check_hresult(frame->GetSize(&w, &h));
+        if (!w || !h || w > 8192 || h > 8192) throw_hresult(E_INVALIDARG);
+        com_ptr<IWICFormatConverter> converter;
+        check_hresult(imaging->CreateFormatConverter(converter.put()));
+        check_hresult(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+        platform::FrontendBackdrop decoded{w, h, {}};
+        decoded.bgra.resize(std::size_t(w) * h * 4);
+        check_hresult(converter->CopyPixels(nullptr, w * 4,
+            static_cast<UINT>(decoded.bgra.size()), decoded.bgra.data()));
+        backdrop = std::move(decoded);
+        frontend_valid = false;
+    }
 
     void check_device() {
         check_hresult(device->GetDeviceRemovedReason());
@@ -221,8 +254,18 @@ class Host : public implements<Host, IFrameworkView> {
             state.runtime_linked = true;
             state.runtime_status = runtime_status;
 #endif
-            platform::render_frontend(width, height, pixels, state);
+            if (!frontend_valid || frontend_width != width || frontend_height != height ||
+                frontend_state.runtime_linked != state.runtime_linked ||
+                frontend_state.runtime_status != state.runtime_status ||
+                frontend_state.gamepad_connected != state.gamepad_connected ||
+                frontend_state.buttons != state.buttons) {
+                platform::render_frontend(width, height, pixels, state, &backdrop);
+                frontend_state = state;
+                frontend_width = width; frontend_height = height;
+                frontend_valid = true;
+            }
         } else {
+            frontend_valid = false;
             // Compute the fitted rectangle once per frame, then convert RGBA to BGRA.
             const unsigned vw = std::max(1u, std::min(width,
                 unsigned(std::uint64_t(height) * f.width / 240)));
@@ -309,6 +352,11 @@ public:
             });
     }
     void Load(hstring const&) {
+        try { load_backdrop(); }
+        catch (hresult_error const& error) {
+            OutputDebugStringW(L"MSR UWP: could not load mission artwork.\n");
+            OutputDebugStringW(error.message().c_str());
+        }
 #ifdef MSR_UWP_RUNTIME_LINKED
         const auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
         runtime.start(winrt::to_string(folder));

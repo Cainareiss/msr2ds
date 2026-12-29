@@ -124,7 +124,7 @@ std::optional<std::string> FindDirectTouchDevice(const std::string& name) {
 
 namespace {
 bool EnvFlag(const char* name) {
-    const char* value = std::getenv(name);
+    const char* value = getenv(name);
     return value && value[0] != '\0' && value[0] != '0';
 }
 } // namespace

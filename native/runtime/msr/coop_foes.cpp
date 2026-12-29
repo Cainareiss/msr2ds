@@ -319,7 +319,7 @@ u32 FoeActor(u32 name) {
     return it != foes.end() ? it->second.actor : 0;
 }
 
-void FoesStart(bool hosting) { host = hosting; trace = std::getenv("PWR_COOP_TRACE") != nullptr; FoesReset(); }
+void FoesStart(bool hosting) { host = hosting; trace = getenv("PWR_COOP_TRACE") != nullptr; FoesReset(); }
 void FoesReset() { foes.clear(); gone.clear(); scanned = false; next_scan = 0; }
 
 bool FoeMayCome(const std::string& name) { return !coop_net_linked() || !gone.count(NameHash(name)); }

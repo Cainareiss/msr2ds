@@ -337,7 +337,7 @@ void PartnerTick(CPU* c, bool linked, u32 layer, const std::string& area) {
         here = PartnerNow(NameHash(area), theirs);
         if (here) { here_at = theirs.position; here_ball = theirs.ball; }
         ShowPartner(c, layer, here ? &theirs : nullptr);
-        static const bool trace = std::getenv("PWR_COOP_TRACE") != nullptr;   // (tests: how smoothly the partner moves)
+        static const bool trace = getenv("PWR_COOP_TRACE") != nullptr;   // (tests: how smoothly the partner moves)
         if (trace && here)
             std::fprintf(stderr, "coop: at %.2f ms partner %.3f %.3f%s, %d states held, me %.3f\n", Now() * 1000,
                          theirs.position[0], theirs.position[1], theirs.ball ? " ball" : "", static_cast<int>(states.size()),

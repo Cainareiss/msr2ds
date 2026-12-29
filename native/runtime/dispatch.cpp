@@ -118,7 +118,7 @@ bool WriteExclusive64(void*, uint32_t a, uint64_t v, uint64_t expected) {
                  why, c->r[15], c->thumb ? "Thumb" : "ARM", c->r[0], c->r[1], c->r[2], c->r[3], c->r[4],
                  c->r[5], c->r[6], c->r[7], c->r[8], c->r[9], c->r[10], c->r[11], c->r[12], c->r[13],
                  c->r[14]);
-    if (const char* out = std::getenv("MSR_NATIVE_ENTRIES_OUT")) {
+    if (const char* out = getenv("MSR_NATIVE_ENTRIES_OUT")) {
         // Like the emulator's recomp-jit-entries file: build_module.py --extra takes it.
         if (FILE* f = std::fopen(out, "a")) {
             std::fprintf(f, "0x%08X 1\n", c->r[15] | c->thumb);
@@ -170,7 +170,7 @@ void NoteMissing(const CPU* c) {
     }
     std::fprintf(stderr, "native: interpreting %08x (%s): the native code lacks it (lr=%08x)\n", c->r[15],
                  c->thumb ? "Thumb" : "ARM", c->r[14]);
-    const char* out = std::getenv("MSR_NATIVE_ENTRIES_OUT");
+    const char* out = getenv("MSR_NATIVE_ENTRIES_OUT");
     const std::string path = out ? out : entries_file;
     if (path.empty() || !listed.insert(at).second) {
         return;
@@ -316,7 +316,7 @@ extern "C" int rt_module_load(const char* path, const uint8_t text_sha256[32]) {
     }
     std::fprintf(stderr, "native: %zu entry points in %u shards from %s\n", entries,
                  module->shard_count, path);
-    if (const char* list = std::getenv("PWR_CALL_TRACE")) {   // <hex>[,<hex>...]: each call of those ARM functions
+    if (const char* list = getenv("PWR_CALL_TRACE")) {   // <hex>[,<hex>...]: each call of those ARM functions
         for (const char* p = list; *p;) {
             char* end;
             const unsigned long pc = std::strtoul(p, &end, 16);
@@ -340,7 +340,7 @@ static std::pair<size_t, size_t> TurnOff(const std::vector<uint32_t>& words, boo
         const auto& s = spans[i];
         const auto it = std::lower_bound(words.begin(), words.end(), s.lo & ~3u);
         if (it == words.end() || *it >= s.hi) continue;
-        if (trace && std::getenv(trace)) {
+        if (trace && getenv(trace)) {
             std::fprintf(stderr, "native: %08x in function %08x [%08x, %08x) runs on the interpreter\n", *it, s.entry, s.lo,
                          s.hi);
         }

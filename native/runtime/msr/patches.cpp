@@ -211,7 +211,7 @@ void ScaleContactMinimum() {
         std::fprintf(stderr, "msr: floor contacts: not this game's code, the collision keeps its 30 FPS minimum\n");
         return;
     }
-    if (std::getenv("PWR_NO_CONTACT_FIX")) {
+    if (getenv("PWR_NO_CONTACT_FIX")) {
         std::fprintf(stderr, "msr: floor contacts: the game's 0.1 minimum at every frame rate (PWR_NO_CONTACT_FIX)\n");
         return;
     }
@@ -271,7 +271,7 @@ void FinishHudFades() {
         std::fprintf(stderr, "msr: HUD fades: not this game's code, left as they are (#118)\n");
         return;
     }
-    if (std::getenv("PWR_NO_FADE_FIX")) return;
+    if (getenv("PWR_NO_FADE_FIX")) return;
     if (rt_add_call_hook(HudFade, HudFadeHook) && rt_add_call_hook(HudFade2, HudFade2Hook))
         std::fprintf(stderr, "msr: HUD fades end on their values at every frame rate (#118)\n");
     else std::fprintf(stderr, "msr: HUD fades: no hook left\n");

@@ -60,7 +60,7 @@ extern "C" int msr_save_sync_start(const char* user_dir, int input_none) {
     if (TestRun(input_none)) return 0;
     std::error_code e;
     const std::string user = Utf8(fs::absolute(FromUtf8(user_dir ? user_dir : "user"), e).lexically_normal());
-    const char* dir = std::getenv("PWR_SAVE_DIR");   // (main.c, fs.c, launcher.cpp's SaveFolder: the same folder)
+    const char* dir = getenv("PWR_SAVE_DIR");   // (main.c, fs.c, launcher.cpp's SaveFolder: the same folder)
     const fs::path root = dir && *dir ? FromUtf8(dir) : fs::path("user") / "native-save";
     const std::string saves = Utf8(fs::absolute(root / "savedata", e).lexically_normal());
     RecompSavesSetup setup{};

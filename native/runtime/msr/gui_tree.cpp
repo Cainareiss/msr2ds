@@ -232,7 +232,7 @@ void Sprite(u32 o, const MsrGuiItem& base) {
             it.w = it.turn == 2 ? w : h;
             it.h = it.turn == 2 ? h : w;
             // PWR_MSR_TRACE: each turned sprite once
-            static const bool trace = std::getenv("PWR_MSR_TRACE") != nullptr;
+            static const bool trace = getenv("PWR_MSR_TRACE") != nullptr;
             static u32 told[32];
             static int told_n;
             if (trace && told_n < 32 && std::find(told, told + told_n, base.name) == told + told_n) {

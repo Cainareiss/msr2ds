@@ -259,7 +259,7 @@ extern "C" float msr_fov_gain(float px) {
 // (#31: the next one was tried whenever the position and the translation differed, and the aim then followed another
 // entity or froze). 0 outside play; PWR_AIM_TRACE=1 logs why, each time the reason changes.
 extern "C" int msr_samus_view(float* h, float* v) {
-    static const bool trace = std::getenv("PWR_AIM_TRACE") != nullptr;
+    static const bool trace = getenv("PWR_AIM_TRACE") != nullptr;
     static const char* last = "";
     const auto result = [](const char* why) {
         if (trace && std::strcmp(why, last) != 0) { std::fprintf(stderr, "msr: aim: %s\n", why); last = why; }

@@ -236,7 +236,7 @@ bool Writable(const fs::path& dir) {
 
 // The folder that holds user/ (and that the game runs in)
 fs::path DataRoot() {
-    if (const char* home = std::getenv("MSR_NATIVE_HOME"); home && *home) return FromUtf8(home);
+    if (const char* home = getenv("MSR_NATIVE_HOME"); home && *home) return FromUtf8(home);
 #ifdef __ANDROID__
     return FromUtf8(msr_android_root());   // Android/data/<app>/files: reachable from a PC over USB
 #endif
@@ -247,7 +247,7 @@ fs::path DataRoot() {
         const fs::path bundle = AppBundle();
         const fs::path beside = bundle.empty() ? exe_dir : bundle.parent_path();
         if (fs::is_directory(beside / "user", e)) return beside;   // portable: a user/ folder beside the app
-        const char* h = std::getenv("HOME");
+        const char* h = getenv("HOME");
         return FromUtf8(h ? h : ".") / "Library" / "Application Support" / "msr-native";
     }
 #endif
@@ -258,14 +258,14 @@ fs::path DataRoot() {
     return n ? fs::path(std::wstring(buf, n)) / "msr-native" : exe_dir;
 #else
     std::error_code e;
-    if (const char* image = std::getenv("APPIMAGE"); image && *image) {
+    if (const char* image = getenv("APPIMAGE"); image && *image) {
         const fs::path beside = FromUtf8(image).parent_path();
         if (fs::is_directory(beside / "user", e)) return beside;   // portable: a user/ folder beside the AppImage
     } else if (fs::is_directory(exe_dir / "user", e)) {
         return exe_dir;
     }
-    if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) return FromUtf8(xdg) / "msr-native";
-    const char* h = std::getenv("HOME");
+    if (const char* xdg = getenv("XDG_DATA_HOME"); xdg && *xdg) return FromUtf8(xdg) / "msr-native";
+    const char* h = getenv("HOME");
     return FromUtf8(h ? h : ".") / ".local" / "share" / "msr-native";
 #endif
 }
@@ -276,7 +276,7 @@ fs::path Scripts() {
     const fs::path rel = fs::path("tools") / "msr" / "recomp" / "build_module.py";
     const fs::path exe_dir = ExePath().parent_path();
     std::vector<fs::path> roots;
-    if (const char* dev = std::getenv("MSR_RECOMP_SCRIPTS"); dev && *dev) roots.push_back(FromUtf8(dev));
+    if (const char* dev = getenv("MSR_RECOMP_SCRIPTS"); dev && *dev) roots.push_back(FromUtf8(dev));
     roots.push_back(exe_dir / "recomp");
     roots.push_back(exe_dir / ".." / "share" / "msr-native" / "recomp");
     roots.push_back(exe_dir / ".." / "Resources" / "recomp");
@@ -1277,7 +1277,7 @@ std::string Build(const std::string& game, bool android) {
         ~Remove() { std::error_code ignored; fs::remove(p, ignored); }
     } remove_after{image_start};
     unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
-    if (const char* j = std::getenv("MSR_BUILD_JOBS"); j && std::atoi(j) > 0) jobs = static_cast<unsigned>(std::atoi(j));
+    if (const char* j = getenv("MSR_BUILD_JOBS"); j && std::atoi(j) > 0) jobs = static_cast<unsigned>(std::atoi(j));
     std::vector<std::string> args{python, "-I", "-B", Utf8(scripts), "--dump", dump, "--user", Utf8(S.user), "--kit",
                                   Utf8(KitFolder()), "--jobs", std::to_string(jobs), "--port-version", MSR_NATIVE_VERSION};
     if (android) {
@@ -1532,7 +1532,7 @@ struct FoundSave {
 };
 
 fs::path SaveFolder() {   // where the game keeps its saves, from the same working folder (main.c, fs.c)
-    const char* dir = std::getenv("PWR_SAVE_DIR");
+    const char* dir = getenv("PWR_SAVE_DIR");
     std::error_code e;
     return fs::absolute((dir && *dir ? FromUtf8(dir) : fs::path("user") / "native-save") / "savedata", e);
 }
@@ -2059,7 +2059,7 @@ bool Installable() {
            fs::is_regular_file(bundle / "Contents" / "Resources" / "recomp" / "tools" / "msr" / "recomp" / "build_module.py", e) &&
            Writable(bundle.parent_path()) && Writable(bundle / "Contents");
 #else
-    const char* image = std::getenv("APPIMAGE");
+    const char* image = getenv("APPIMAGE");
     return image && *image && fs::is_regular_file(FromUtf8(image), e) && Writable(FromUtf8(image).parent_path());
 #endif
 }
@@ -2132,7 +2132,7 @@ bool ReadOffer(const std::string& text, bool apply) {
 // release above this version, if any. The list stays in the update folder for UpdateWaiting.
 void CheckForUpdate() {
     std::string url = "https://api.github.com/repos/" MSR_UPDATE_REPO "/releases?per_page=20";
-    if (const char* u = std::getenv("MSR_UPDATE_URL"); u && *u) url = u;
+    if (const char* u = getenv("MSR_UPDATE_URL"); u && *u) url = u;
     if (url == "off") return;
     std::error_code e;
     fs::create_directories(UpdateFolder(), e);
@@ -2161,7 +2161,7 @@ void CheckForUpdate() {
 // (its list, kept in the update folder), for the launcher to offer in place of the game. Nothing is downloaded here, so
 // the game starts at once; the look itself is made while it runs (PlayWithoutLauncher).
 bool UpdateWaiting() {
-    if (const char* u = std::getenv("MSR_UPDATE_URL"); u && !std::strcmp(u, "off")) return false;
+    if (const char* u = getenv("MSR_UPDATE_URL"); u && !std::strcmp(u, "off")) return false;
     const std::string text = ReadText(UpdateFolder() / "releases.json");
     return !text.empty() && ReadOffer(text, false);
 }
@@ -2311,7 +2311,7 @@ std::string InstallMac(const fs::path& zip) {
 // the new AppImage over the running one (see above); "" when done
 std::string InstallLinux(const fs::path& download) {
     std::error_code e;
-    const fs::path image = FromUtf8(std::getenv("APPIMAGE"));
+    const fs::path image = FromUtf8(getenv("APPIMAGE"));
     if (chmod(download.c_str(), 0755)) return "The new AppImage could not be made executable.";
     fs::rename(download, image, e);
     if (e) return "Could not replace the AppImage (" + e.message() + ").";
@@ -2348,7 +2348,7 @@ void StartUpdate() {
 #if defined(_WIN32) || defined(__APPLE__)
             const fs::path file = UpdateFolder() / "msr-native-update.zip";
 #else
-            fs::path file = FromUtf8(std::getenv("APPIMAGE"));
+            fs::path file = FromUtf8(getenv("APPIMAGE"));
             file += ".download";
 #endif
             fs::remove(file, e);
@@ -2941,7 +2941,7 @@ fs::path DirectPath() {
     const fs::path bundle = AppBundle();
     return bundle.empty() ? fs::path{} : bundle.parent_path() / DirectApp / "Contents" / "MacOS" / "msr-native-direct";
 #else
-    const char* image = std::getenv("APPIMAGE");
+    const char* image = getenv("APPIMAGE");
     return (image && *image ? FromUtf8(image) : ExePath()).parent_path() / "msr-native-direct.sh";
 #endif
 }
@@ -2964,7 +2964,7 @@ std::string DirectContent() {
            "exec \"$(cd \"$(dirname \"$0\")/../../..\" && pwd)\"/" + quoted + "/Contents/MacOS/msr-native --direct\n";
 #else
     // the AppImage (or the program) by its name, from the script's own folder: the folder can move
-    const char* image = std::getenv("APPIMAGE");
+    const char* image = getenv("APPIMAGE");
     std::string quoted = "'";
     for (char c : Utf8((image && *image ? FromUtf8(image) : ExePath()).filename())) quoted += c == '\'' ? std::string("'\\''") : std::string(1, c);
     quoted += "'";
@@ -3282,7 +3282,7 @@ extern "C" void msr_report_game_start(const char* user_dir) {
     S.user = FromUtf8(user_dir && *user_dir ? user_dir : "user");
     game_reports = ReportOption();
     coop_menu_start(Utf8(S.user), true);
-    if (const char* by = std::getenv("MSR_STARTED_BY")) game_without_launcher = !std::strcmp(by, "direct") || !std::strcmp(by, "skip");
+    if (const char* by = getenv("MSR_STARTED_BY")) game_without_launcher = !std::strcmp(by, "direct") || !std::strcmp(by, "skip");
 #ifdef __ANDROID__
     // no launcher runs beside the game there: the look at the releases is made here, for its next start (UpdateWaiting)
     if (game_without_launcher) std::thread([] { CheckForUpdate(); }).detach();

@@ -6,13 +6,16 @@
 #include <string.h>
 #ifdef _WIN32
 #include <windows.h>
+#ifdef MSR_UWP_PACKAGED
+#include "../../uwp/runtime_platform.h"
+#endif
 #else
 #include <sys/mman.h>
 #endif
 
 uint8_t *g_mem;
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
 /* Windows: the 4 GiB are only reserved; a page is committed (zero-filled) the first time anything touches it, as Linux's
    MAP_NORESERVE does, so the commit charge stays near what the game uses */
 static LONG CALLBACK commit_on_touch(EXCEPTION_POINTERS *e) {
@@ -26,7 +29,17 @@ static LONG CALLBACK commit_on_touch(EXCEPTION_POINTERS *e) {
 #endif
 
 int rt_mem_init(void) {
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    /* Reserve the 32-bit guest address space. Commit the defined 3DS windows
+       (through TLS at 0x1ff82000); custom regions commit in k_add_region.
+       UWP cannot install the desktop access-violation commit handler. */
+    g_mem = VirtualAllocFromApp(NULL, (SIZE_T)1 << 32, MEM_RESERVE, PAGE_READWRITE);
+    if (!g_mem) return -1;
+    if (!VirtualAllocFromApp(g_mem, 0x20000000, MEM_COMMIT, PAGE_READWRITE)) {
+        VirtualFree(g_mem, 0, MEM_RELEASE); g_mem = NULL; return -1;
+    }
+    return 0;
+#elif defined(_WIN32)
     g_mem = VirtualAlloc(NULL, (SIZE_T)1 << 32, MEM_RESERVE, PAGE_READWRITE);
     if (!g_mem) return -1;
     AddVectoredExceptionHandler(1, commit_on_touch);
@@ -46,7 +59,14 @@ void rt_mem_commit(uint32_t addr, size_t len) {
     if (!len) return;
     uint64_t lo = addr & ~0xffffull, hi = ((uint64_t)addr + len + 0xffff) & ~0xffffull;
     if (hi > (1ull << 32)) hi = 1ull << 32;
+#ifdef MSR_UWP_PACKAGED
+    if (!VirtualAllocFromApp(g_mem + lo, (SIZE_T)(hi - lo), MEM_COMMIT, PAGE_READWRITE)) {
+        fprintf(stderr, "UWP: guest memory commit failed at %08x (%zu bytes)\n", addr, len);
+        fflush(stderr); abort();
+    }
+#else
     VirtualAlloc(g_mem + lo, (SIZE_T)(hi - lo), MEM_COMMIT, PAGE_READWRITE);
+#endif
 #else
     (void)addr; (void)len;
 #endif
@@ -88,7 +108,9 @@ int rt_mem_written_since(uint32_t start, uint32_t end, uint32_t gen) {
 
 /* write tmp over dst (rename() does not replace an existing file on Windows) */
 int rt_replace_file(const char *tmp, const char *dst) {
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    return msr_platform_replace_file(tmp, dst);
+#elif defined(_WIN32)
     return MoveFileExA(tmp, dst, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
 #else
     return rename(tmp, dst);

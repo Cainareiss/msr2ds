@@ -291,7 +291,7 @@ void dsp_audio_end(void) {                         /* main.c, before SDL_Quit: w
     pthread_mutex_lock(&end_lock); audio_ended = 1; pthread_mutex_unlock(&end_lock);   /* (not D: a game thread stopped for good may hold it) */
 }
 static void audio_watch(double now) {               /* the DSP clock's thread, every tick, under end_lock */
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     static double t0, tried; static unsigned taken0, hist; static int stay = -1;
     if (stay < 0) stay = getenv("PWR_AUDIO_STAY") != NULL || (getenv("SDL_AUDIO_DRIVER") && !getenv("PWR_AUDIO_LATE"));
     if (!astream && tried && now - tried > 3) { tried = now; audio_open_device(1); t0 = 0; }
@@ -328,7 +328,7 @@ static void audio_open(void) {
     if (!astream && a_direct) { a_direct = 0; audio_open_device(0); }
 }
 static void audio_open_device(int quiet) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
     SDL_SetHint(SDL_HINT_AUDIO_DRIVER, a_direct ? "directsound" : NULL);   /* (SDL_AUDIO_DRIVER in the environment goes first) */
 #endif
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");   /* (the device's own rate; what it takes at once) */
