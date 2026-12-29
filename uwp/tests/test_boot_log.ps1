@@ -16,11 +16,19 @@ $savedLib = $env:LIB
 try {
     $other = @($savedLib -split ';' | Where-Object { $_ -and $_ -notmatch '(?i)[\\/]store([\\/]|$)' })
     $env:LIB = (@($desktopCrt) + $other) -join ';'
-    & $Compiler /nologo /std:c++17 /MD /EHsc /UNDEBUG /W4 /utf-8 `
+    # Production logger is compiled with Store-only API declarations. The
+    # desktop harness needs desktop error-mode constants to suppress WER UI in
+    # deliberately crashing child processes; those flags never enter the host.
+    $logObject = Join-Path $output 'boot-log-app.obj'
+    & $Compiler /nologo /std:c++17 /MD /EHsc /W4 /utf-8 `
         /DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DWIN32_LEAN_AND_MEAN `
+        "/Fo$logObject" /c (Join-Path $PSScriptRoot '..\boot_log.cpp')
+    if ($LASTEXITCODE -ne 0) { throw 'Store-API boot logger compilation failed' }
+    & $Compiler /nologo /std:c++17 /MD /EHsc /UNDEBUG /W4 /utf-8 `
+        /D_WIN32_WINNT=0x0A00 /DNOMINMAX /DWIN32_LEAN_AND_MEAN `
         "/Fo$output\" "/Fe$exe" (Join-Path $PSScriptRoot 'boot_log_tests.cpp') `
-        (Join-Path $PSScriptRoot '..\boot_log.cpp') /link /SUBSYSTEM:CONSOLE WindowsApp.lib
-    if ($LASTEXITCODE -ne 0) { throw 'Boot log test compile failed' }
+        $logObject /link /SUBSYSTEM:CONSOLE WindowsApp.lib
+    if ($LASTEXITCODE -ne 0) { throw 'Boot log test harness compilation failed' }
     & $exe $state
     if ($LASTEXITCODE -ne 0) { throw 'Boot log persistence test failed' }
     foreach ($kind in 'terminate','exception') {
