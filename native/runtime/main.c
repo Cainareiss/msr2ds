@@ -1044,7 +1044,7 @@ int main(int argc, char **argv) {
         if (local_attach()) { fprintf(stderr, "native: player 2's game: there is no game of player 1's to join\n"); return 3; }
         dsp_set_share(0);   /* (silent until player 2 is there: msr/coop.cpp) */
     }
-    int scale = 2, fps = 0, volume = 100, packs_given = 0, saving = -1;
+    int scale = 2, fps = 0, volume = 100, packs_given = 0, saving = -1, no_mods = 0;
     const char *dump = getenv("MSR_DUMP"), *module = NULL, *settings = NULL;
     static char game_path[4096], module_path[4096], save_path[4096];
     settings_file(&scale);
@@ -1063,6 +1063,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump = argv[++i];
         else if (!strcmp(argv[i], "--module") && i + 1 < argc) module = argv[++i];
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings = argv[++i];
+        else if (!strcmp(argv[i], "--no-mods")) no_mods = 1;
         else if (!strcmp(argv[i], "--texture-pack") && i + 1 < argc) { msr_textures_add_pack(argv[++i]); packs_given = 1; }
         else if (!strncmp(argv[i], "--volume=", 9)) { volume = atoi(argv[i] + 9); volume = volume < 0 ? 0 : volume > 100 ? 100 : volume; }
         else if (!strncmp(argv[i], "--scale=", 8)) scale = atoi(argv[i] + 8) > 0 ? atoi(argv[i] + 8) : 2;
@@ -1147,7 +1148,7 @@ int main(int argc, char **argv) {
         const char *base = SDL_GetBasePath();
         msr_mods_init(user_dir, settings, base ? base : "");
         msr_report_game_start(user_dir);   /* the menu's REPORT tab and Discord button (msr/launcher.cpp) */
-        msr_mods_boot(packs_given);
+        if (!no_mods) msr_mods_boot(packs_given);
     }
     {   /* code the module lacks goes beside the settings, where the launcher's next build of the native code reads it; the
            Japanese game's addresses are its own, so its list too (the European game's are the North American game's) */

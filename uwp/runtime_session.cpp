@@ -12,7 +12,8 @@ namespace {
 // still run would corrupt their input, framebuffer and cancellation state.
 std::atomic<bool> invoked{false};
 }
-void RuntimeSession::start(const std::string& folder) {
+void RuntimeSession::start(const std::string& folder, const std::string& dump,
+                           unsigned fps, bool mods_enabled) {
     if (started_) return;
     bool expected = false;
     if (!invoked.compare_exchange_strong(expected, true)) {
@@ -24,7 +25,7 @@ void RuntimeSession::start(const std::string& folder) {
     status_->store(1);
     auto status = status_;
     try {
-        std::thread([status, folder] {
+        std::thread([status, folder, dump, fps, mods_enabled] {
             try {
 #ifdef _WIN32
                 struct Apartment {
@@ -33,9 +34,11 @@ void RuntimeSession::start(const std::string& folder) {
                 } apartment;
 #endif
                 std::vector<std::string> args = {"msr-uwp", "--play", "--dump",
-                    folder + "\\game.cci", "--module", "msr_aot.dll",
+                    dump, "--module", "msr_aot.dll",
                     "--settings", folder + "\\user\\msr\\settings.ini",
-                    "--user-dir", folder + "\\user"};
+                    "--user-dir", folder + "\\user",
+                    "--fps=" + std::to_string(fps)};
+                if (!mods_enabled) args.push_back("--no-mods");
                 std::vector<char*> argv;
                 for (auto& arg : args) argv.push_back(arg.data());
                 argv.push_back(nullptr);

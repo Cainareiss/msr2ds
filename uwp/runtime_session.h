@@ -15,7 +15,8 @@ public:
     RuntimeSession& operator=(const RuntimeSession&) = delete;
     RuntimeSession(RuntimeSession&&) = delete;
     RuntimeSession& operator=(RuntimeSession&&) = delete;
-    void start(const std::string& local_folder);
+    void start(const std::string& local_folder, const std::string& dump,
+               unsigned fps, bool mods_enabled);
     void stop();
     int status() const { return status_->load(); } // 0 idle, 1 running, 2 done, -1 failed
     ~RuntimeSession();

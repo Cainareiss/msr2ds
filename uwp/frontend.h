@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "launcher.h"
 #include <cstdint>
 #include <istream>
 #include <vector>
@@ -11,6 +12,7 @@ struct FrontendState {
     bool gamepad_connected = false;
     std::uint32_t buttons = 0;
     bool game_data_missing = false;
+    LauncherView launcher{};
 };
 struct FrontendBackdrop {
     unsigned width = 0, height = 0;

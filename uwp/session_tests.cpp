@@ -16,9 +16,17 @@ static bool await(const std::atomic<bool>& flag) {
     return flag.load();
 }
 extern "C" int msr_uwp_game_main(int argc, char** argv) {
-    assert(argc == 10 && argv[argc] == nullptr);
+    assert((argc == 11 || argc == 12) && argv[argc] == nullptr);
+    assert(!std::strcmp(argv[2], "--dump") && !std::strcmp(argv[4], "--module"));
+    if (argc == 12) {
+        assert(!std::strcmp(argv[3], "C:\\local\\game.cci"));
+        assert(!std::strcmp(argv[10], "--fps=30"));
+        assert(!std::strcmp(argv[11], "--no-mods"));
+    } else {
+        assert(!std::strcmp(argv[3], "D:\\package folder\\game.cci"));
+        assert(!std::strcmp(argv[10], "--fps=120"));
+    }
     assert(!std::strcmp(argv[1], "--play"));
-    assert(!std::strcmp(argv[3], "C:\\local\\game.cci"));
     assert(!std::strcmp(argv[5], "msr_aot.dll"));
     assert(!std::strcmp(argv[6], "--settings"));
     assert(!std::strcmp(argv[7], "C:\\local\\user\\msr\\settings.ini"));
@@ -41,17 +49,17 @@ int main(int argc, char**) {
         // Run in a fresh process to exercise destruction while the worker is live.
         {
             RuntimeSession session;
-            session.start("C:\\local");
+            session.start("C:\\local", "C:\\local\\game.cci", 30, false);
         }
         assert(msr_uwp_stop_requested());
         assert(await(returned));
     } else {
         RuntimeSession session;
-        session.start("C:\\local");
+        session.start("C:\\local", "D:\\package folder\\game.cci", 120, true);
         assert(session.status() == 1);
-        session.start("ignored");
+        session.start("ignored", "ignored", 60, true);
         RuntimeSession other;
-        other.start("must not reset the active runtime");
+        other.start("must not reset the active runtime", "ignored", 60, true);
         assert(other.status() == -1);
         other.stop();
         assert(!msr_uwp_stop_requested());
@@ -63,7 +71,7 @@ int main(int argc, char**) {
         assert(msr_uwp_stop_requested());
     }
     RuntimeSession restart;
-    restart.start("must not restart a completed runtime");
+    restart.start("must not restart a completed runtime", "ignored", 60, true);
     assert(restart.status() == -1 && msr_uwp_stop_requested());
     assert(calls.load() == 1);
 }

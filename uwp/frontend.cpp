@@ -60,11 +60,57 @@ public:
             blend(px,py,color,alpha*coverage);
         }
     }
+    void stroke(float x,float y,float x2,float y2,float thickness,Color color) {
+        const float length=std::max(std::abs(x2-x),std::abs(y2-y));
+        const int steps=std::max(1,int(std::ceil(length*scale)));
+        for (int i=0;i<=steps;++i) {
+            const float f=float(i)/steps;
+            rect(x+(x2-x)*f-thickness/2,y+(y2-y)*f-thickness/2,thickness,thickness,color);
+        }
+    }
+    // The embedded atlas contains ASCII capitals. Draw Portuguese diacritics
+    // with the same strokes as the rest of the interface.
+    static char letter(std::string_view& value, char& mark) {
+        auto ch=static_cast<unsigned char>(value.front());
+        value.remove_prefix(1);
+        mark=0;
+        if (ch>='a' && ch<='z') return char(ch-'a'+'A');
+        if (ch==0xc3 && !value.empty()) {
+            const unsigned c=static_cast<unsigned char>(value.front())&0xdfu;
+            value.remove_prefix(1);
+            switch(c) {
+                case 0x87: mark=','; return 'C';
+                case 0x83: mark='~'; return 'A';
+                case 0x95: mark='~'; return 'O';
+                case 0x81: mark='/'; return 'A';
+                case 0x89: mark='/'; return 'E';
+                case 0x8d: mark='/'; return 'I';
+                case 0x93: mark='/'; return 'O';
+                case 0x9a: mark='/'; return 'U';
+                case 0x82: mark='^'; return 'A';
+                case 0x8a: mark='^'; return 'E';
+                case 0x94: mark='^'; return 'O';
+            }
+        }
+        return char(ch);
+    }
+    static float measure(std::string_view value,float em,bool title=false,float tracking=0) {
+        const auto& f=font(title);
+        float result=0;
+        while (!value.empty()) {
+            char mark;
+            const auto n=std::string_view(font_data::characters).find(letter(value,mark));
+            result+=n==std::string_view::npos ? em*0.5f : f.glyphs[n].advance*em/font_data::em+tracking;
+        }
+        return result;
+    }
     void text(float x, float baseline, float em, std::string_view value,
               Color color, bool title=false, float tracking=0) {
         const auto& f=font(title);
         const float zoom=em/font_data::em, pixel_zoom=zoom*scale;
-        for (char ch : value) {
+        while (!value.empty()) {
+            char mark;
+            const char ch=letter(value,mark);
             const auto n=std::string_view(font_data::characters).find(ch);
             if (n==std::string_view::npos) { x+=em*0.5f; continue; }
             const auto& g=f.glyphs[n];
@@ -86,6 +132,21 @@ public:
                 const float a=(sample(ix,iy)*(1-fx)+sample(ix+1,iy)*fx)*(1-fy)+
                               (sample(ix,iy+1)*(1-fx)+sample(ix+1,iy+1)*fx)*fy;
                 blend(px,py,color,a/255.0f);
+            }
+            if (mark) {
+                const float cx=x+g.advance*zoom/2+(title?em*0.084f:0);
+                const float cy=baseline-em*0.85f;
+                const float t=std::max(1.0f,em*(title?0.066f:0.045f));
+                if (mark==',') {
+                    stroke(cx,baseline+em*.04f,cx-em*.05f,baseline+em*.14f,t,color);
+                } else if (mark=='~') {
+                    stroke(cx-em*.13f,cy,cx-em*.07f,cy-em*.05f,t,color);
+                    stroke(cx-em*.07f,cy-em*.05f,cx+em*.07f,cy,t,color);
+                    stroke(cx+em*.07f,cy,cx+em*.13f,cy-em*.05f,t,color);
+                } else if (mark=='^') {
+                    stroke(cx-em*.10f,cy,cx,cy-em*.08f,t,color);
+                    stroke(cx,cy-em*.08f,cx+em*.10f,cy,t,color);
+                } else stroke(cx-em*.04f,cy,cx+em*.05f,cy-em*.08f,t,color);
             }
             x+=g.advance*zoom+tracking;
         }
@@ -178,67 +239,148 @@ void render_frontend(unsigned width,unsigned height,std::vector<std::uint8_t>& p
         for(unsigned c=0;c<3;++c) p[c]=std::uint8_t(p[c]*(1-shade)+dark[2-c]*shade);
     }
     Canvas c(width,height,pixels);
-    c.rect(48,42,4,24,amber);
-    c.text(64,53,11,"SR388 / MISSION LOG",ink,false,2.1f);
-    c.text(64,69,9,"DARKREIS / XBOX PORT",muted,false,1.4f);
-    c.text(1090,53,10,"UWP / X64",muted,false,1.8f);
-    c.rect(48,96,1184,1,line,0.45f);
+    const auto& view=state.launcher;
+    const bool home=view.page==LauncherPage::Home, mods=view.page==LauncherPage::Mods;
+    const bool session=state.runtime_status!=0;
+    constexpr Color steel{148,184,182}, selected{255,180,75};
+    const auto right=[&](float edge,float y,float size,std::string_view label,Color col,float space=0) {
+        c.text(edge-Canvas::measure(label,size,false,space),y,size,label,col,false,space);
+    };
+    const auto arrow=[&](float x,float y,int direction,Color color) {
+        c.stroke(x-direction*3,y-5,x+direction*2,y,1.7f,color);
+        c.stroke(x+direction*2,y,x-direction*3,y+5,1.7f,color);
+    };
+    const auto setting=[&](unsigned row,std::string_view label,std::string_view option={}) {
+        const bool active=view.selection==row && !view.busy;
+        const float y=336+row*60.0f, width=home ? 402.0f : 530.0f;
+        const float end=60+width;
+        const Color text=active?dark:ink;
+        const Color accent=active?dark:teal;
+        // Chamfered selection, independent of the state of the action button.
+        c.rect(60,y,width-14,50,active?selected:dark,active?1.0f:0.78f);
+        for(int i=0;i<14;++i)
+            c.rect(end-14+i,y,1,50-i,active?selected:dark,active?1.0f:0.78f);
+        if (!active) {
+            c.rect(60,y,2,50,line);
+            c.rect(62,y+49,width-16,1,line,0.54f);
+        }
+        if (active) {
+            for (unsigned i=0;i<9;++i) c.rect(79+i,y+17+i,1,17-2*i,dark);
+        } else c.rect(81,y+23,5,5,line);
+        c.text(105,y+32,home?20:17,label,text,true,home?1.6f:0.8f);
+        if (!option.empty()) {
+            const float mid=end-101;
+            arrow(mid-66,y+25,-1,accent);
+            arrow(mid+66,y+25,1,accent);
+            c.text(mid-Canvas::measure(option,16,true)/2,y+31,16,option,accent,true);
+        } else if (home) {
+            const char* index=row==0?"01":row==1?"02":"03";
+            right(end-26,y+30,13,index,active?dark:steel,1.0f);
+        } else arrow(end-34,y+25,row==2?-1:1,accent);
+    };
+    // Bound messages supplied by the host to two lines, even for long USB paths.
+    const auto notice=[&](std::string_view text,Color color) {
+        if (text.empty()) return;
+        constexpr float size=14;
+        c.rect(61,544,7,7,color);
+        for(int row=0;row<2 && !text.empty();++row) {
+            auto part=text.substr(0,192);
+            const auto newline=part.find('\n');
+            if(newline!=std::string_view::npos) part=part.substr(0,newline);
+            while (!part.empty() && Canvas::measure(part,size)>502)
+                part.remove_suffix(1);
+            if (part.empty()) break;
+            if (part.size()<text.size() && text[part.size()]!='\n') {
+                const auto space=part.rfind(' ');
+                if (space!=std::string_view::npos && space>0) part=part.substr(0,space);
+            }
+            c.text(81,553+row*22.0f,size,part,color);
+            text.remove_prefix(part.size());
+            while(!text.empty() && (text.front()==' ' || text.front()=='\n')) text.remove_prefix(1);
+        }
+    };
 
-    c.text(52,169,17,"METROID",amber,false,6);
-    c.text(44,246,80,"SAMUS",ink,true,1);
-    c.text(43,326,80,"RETURNS",ink,true,0.3f);
-    c.rect(48,351,46,3,amber);
-    c.rect(101,352,270,1,line,0.7f);
-    c.text(49,380,12,"UMA NOVA FRONTEIRA NO XBOX",muted,false,1.6f);
+    c.rect(60,43,4,22,amber);
+    c.text(76,58,13,"SR388  /  DARKREIS",ink,false,2.0f);
+    c.rect(60,85,1160,1,line,0.56f);
+    c.rect(1036,35,184,34,dark,0.84f);
+    right(1207,57,12,"XBOX  /  DIRECTX 12",teal,1.4f);
 
-    c.rect(48,436,514,140,dark,0.84f);
-    c.rect(48,436,3,140,amber);
-    c.corners(48,436,514,140,line);
-    c.text(70,462,10,"SISTEMA DE MISSAO",muted,false,2.6f);
-    const char* status="AGUARDANDO RUNTIME";
-    const char* detail="RUNTIME DO JOGO AINDA NAO INCLUIDO.";
-    const char* hint="SEUS ARQUIVOS DO JOGO SERAO NECESSARIOS.";
-    Color status_color=amber;
-    if(state.runtime_linked) {
-        if(state.game_data_missing) {
-            status="DADOS DO JOGO AUSENTES";
-            detail="GAME.CCI E O MODULO AOT SAO NECESSARIOS.";
-            hint="ADICIONE SEUS ARQUIVOS E REABRA O APP.";
-        } else if(state.runtime_status<0) {
-            status="INICIALIZACAO INTERROMPIDA";
-            detail="O RUNTIME ENCERROU COM ERRO.";
-            hint="CONSULTE OS LOGS NA PASTA LOCAL DO APP.";
-        } else if(state.runtime_status==2) {
-            status="SESSAO ENCERRADA";
-            detail="O RUNTIME FINALIZOU A EXECUCAO.";
-            hint="REABRA O APP PARA UMA NOVA SESSAO.";
-            status_color=muted;
-        } else if(state.runtime_status==1) {
-            status="AGUARDANDO SINAL DE VIDEO";
-            detail="RUNTIME INICIADO. NENHUM FRAME RECEBIDO.";
-            hint="A IMAGEM DO JOGO APARECERA AQUI.";
-            status_color=teal;
+    if (home || session) {
+        c.text(65,141,17,"METROID",amber,false,6);
+        c.text(55,211,74,"SAMUS",ink,true,1);
+        c.text(54,285,74,"RETURNS",ink,true,0.3f);
+        c.rect(60,307,62,3,amber);
+        c.rect(130,308,330,1,line,0.7f);
+    } else {
+        c.text(62,147,14,"SAMUS RETURNS  /  SR388",amber,false,3);
+        c.text(54,216,51,mods?"MODS":"CONFIGURAÇÕES",ink,true);
+        c.rect(60,243,62,3,amber);
+        c.rect(130,244,460,1,line,0.7f);
+        if (mods) {
+            c.text(61,276,16,"IMPORTAR DO USB",teal,false,1.5f);
+            c.text(61,306,15,"PASTAS   MSR/MODS   E   MSR/TEXTURES",ink,false,0.7f);
         } else {
-            status="RUNTIME DISPONIVEL";
-            detail="A SESSAO DO JOGO AINDA NAO FOI INICIADA.";
-            hint="AGUARDANDO INICIALIZACAO DO RUNTIME.";
-            status_color=teal;
+            c.text(61,276,16,"VÍDEO",teal,false,1.5f);
+            c.text(61,306,15,"AS ALTERAÇÕES SÃO SALVAS AO AJUSTAR.",ink,false,0.7f);
         }
     }
-    c.text(70,497,23,status,status_color);
-    c.text(70,527,12,detail,ink);
-    c.text(70,550,11,hint,muted);
 
-    // Static telemetry, not buttons or a fabricated loading/progress indicator.
-    c.rect(48,630,1184,50,dark,0.82f);
-    c.rect(48,630,1184,1,line,0.65f);
-    c.rect(68,650,7,7,state.gamepad_connected?teal:muted);
-    c.text(90,649,9,"CONTROLE",muted,false,1.5f);
-    c.text(90,668,13,state.gamepad_connected?"CONECTADO":"NAO CONECTADO",state.gamepad_connected?ink:muted);
-    if(state.gamepad_connected && state.buttons) c.rect(239,652,5,5,teal);
-    c.rect(411,642,1,26,line,0.7f);
-    c.text(433,650,9,"APRESENTACAO",muted,false,1.5f);
-    c.text(433,669,13,"DIRECTX 12",teal);
-    c.text(1001,660,10,"MSR2DS / PORT UWP",muted,false,1.2f);
+    if (session) {
+        const bool running=state.runtime_status==1;
+        const bool failed=state.runtime_status<0;
+        c.rect(60,354,526,126,dark,0.87f);
+        c.corners(60,354,526,126,line);
+        c.text(82,398,22,running?"AGUARDANDO SINAL DE VÍDEO":failed?
+            "INICIALIZAÇÃO INTERROMPIDA":"SESSÃO ENCERRADA",running?teal:amber,true);
+        c.text(82,437,14,running?"O JOGO ESTÁ INICIANDO.":failed?
+            "CONSULTE OS LOGS NA PASTA LOCAL DO APP.":"REABRA O APP PARA UMA NOVA SESSÃO.",ink);
+    } else if (home) {
+        setting(0,"INICIAR");
+        setting(1,"MODS");
+        setting(2,"CONFIGURAÇÕES");
+        if (!view.message.empty()) notice(view.message,view.busy?teal:amber);
+        else if (view.busy) notice("VERIFICANDO DADOS...",teal);
+        else if (!state.runtime_linked) notice("RUNTIME INDISPONÍVEL NESTA VERSÃO.",amber);
+        else if (state.game_data_missing) notice("DADOS DO JOGO AUSENTES.",amber);
+        else if (view.game_ready) notice("PRONTO PARA INICIAR",teal);
+        else notice("VERIFICANDO DADOS...",steel);
+    } else if (mods) {
+        setting(0,"IMPORTAR DO USB");
+        setting(1,"MODS ROMFS",view.mods_enabled?"ATIVADOS":"DESATIVADOS");
+        setting(2,"VOLTAR");
+        if (!view.message.empty()) notice(view.message,view.busy?teal:ink);
+        else if (view.busy) notice("IMPORTANDO ARQUIVOS...",teal);
+        else notice("TEXTURAS HD PODEM SER IMPORTADAS, MAS A APLICAÇÃO NO JOGO AINDA NÃO ESTÁ DISPONÍVEL.",steel);
+    } else {
+        setting(0,"LIMITE DE FPS",std::to_string(view.fps)+" FPS");
+        setting(1,"RESOLUÇÃO DE SAÍDA",view.output_height?std::to_string(view.output_height)+"P":"AUTO");
+        setting(2,"VOLTAR");
+        if (!view.message.empty()) notice(view.message,ink);
+        else if (view.selection==1) notice("AJUSTA A SAÍDA DE VÍDEO. A RESOLUÇÃO INTERNA DO JOGO PERMANECE A MESMA.",steel);
+        else notice("O LIMITE É APLICADO AO INICIAR O JOGO. A TAXA REAL DEPENDE DO DESEMPENHO.",steel);
+    }
+
+    c.rect(60,617,1160,1,line,0.75f);
+    c.rect(60,618,1160,56,dark,0.84f);
+    if (!session && !view.busy) {
+        const bool pad=state.gamepad_connected;
+        float x=79;
+        const auto hint=[&](std::string_view key,std::string_view label,Color col) {
+            const float bw=Canvas::measure(key,13,true)+18;
+            c.rect(x,634,bw,24,col);
+            c.text(x+9,651,13,key,dark,true);
+            c.text(x+bw+10,651,13,label,ink,false,0.8f);
+            x+=bw+Canvas::measure(label,13,false,0.8f)+42;
+        };
+        hint(pad?"A":"ENTER","SELECIONAR",teal);
+        if (!home) hint(pad?"B":"ESC","VOLTAR",amber);
+        hint(pad?"D-PAD":"SETAS",home?"NAVEGAR":"NAVEGAR / AJUSTAR",steel);
+    } else {
+        c.text(80,651,13,view.busy?"AGUARDE":"SAMUS RETURNS",steel,false,2);
+    }
+    const std::string info=std::to_string(view.fps)+" FPS   /   "+
+        (view.output_height?std::to_string(view.output_height)+"P":"AUTO");
+    right(1198,652,14,info,teal,1.0f);
 }
 }

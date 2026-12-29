@@ -33,6 +33,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
       <CompileAsWinRT>false</CompileAsWinRT>
       <ForcedUsingFiles />
@@ -49,6 +50,7 @@
   <ItemGroup>
     <ClCompile Include="runtime_session.cpp" Condition="'$(MSRRuntimeLibrary)'!=''" />
     <ClCompile Include="app.cpp" /><ClCompile Include="scanout.cpp" />
+    <ClCompile Include="launcher.cpp" /><ClInclude Include="launcher.h" />
     <ClCompile Include="frontend.cpp" /><ClInclude Include="frontend.h" />
     <ClInclude Include="frontend_font.h" />
     <ClCompile Include="pad.cpp" /><ClCompile Include="runtime_api.cpp" /><ClCompile Include="frame_bridge.cpp" />
@@ -74,6 +76,9 @@
   </ItemGroup>
   <ItemGroup Condition="'$(MSRGameModule)'!=''">
     <Content Include="$(MSRGameModule)"><Link>msr_aot.dll</Link><DeploymentContent>true</DeploymentContent></Content>
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSRGameDump)'!=''">
+    <Content Include="$(MSRGameDump)"><Link>game.cci</Link><DeploymentContent>true</DeploymentContent></Content>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

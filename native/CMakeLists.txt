@@ -379,7 +379,7 @@ if(MSR_UWP_PACKAGED)
         COMMENT "Compiling PICA compute shader for D3D12" VERBATIM)
     target_compile_definitions(msr-native PRIVATE MSR_PICA_DX12)
     target_sources(msr-native PRIVATE "${PICA_DIR}/pica_batch.cpp"
-        "${PICA_DIR}/pica_device.cpp" "${PICA_SHADER}")
+        "${PICA_DIR}/pica_device.cpp" "${PICA_DIR}/pica_packs.cpp" "${PICA_SHADER}")
     target_link_libraries(msr-native PRIVATE d3d12)
     find_path(MSR_CPPWINRT_INCLUDE winrt/base.h)
     if(NOT MSR_CPPWINRT_INCLUDE)

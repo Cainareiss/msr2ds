@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // UWP D3D12 host. Runtime startup is enabled when a UWP runtime library is supplied.
 #include <windows.h>
+#include <fileapifromapp.h>
+#include <winrt/Windows.System.h>
+#include "launcher.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wincodec.h>
@@ -20,9 +23,11 @@
 #endif
 #ifdef MSR_UWP_RUNTIME_LINKED
 #include "runtime_session.h"
-#include <filesystem>
-#include <thread>
 #endif
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <thread>
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -35,6 +40,144 @@ using namespace Windows::UI::Core;
 using namespace Windows::Graphics::Display;
 using namespace Windows::Gaming::Input;
 namespace platform = msr::uwp;
+
+namespace {
+using namespace Windows::Storage;
+namespace fs = std::filesystem;
+
+struct Apartment {
+    Apartment() { winrt::init_apartment(apartment_type::multi_threaded); }
+    ~Apartment() { winrt::uninit_apartment(); }
+};
+
+fs::path settings_path() {
+    return fs::path(ApplicationData::Current().LocalFolder().Path().c_str()) / L"launcher.ini";
+}
+
+bool save_options(const platform::LauncherView& view) {
+    // Keep these UI preferences separate from the runtime's user/msr/settings.ini.
+    try {
+        const auto path = settings_path();
+        auto temp = path;
+        temp += L".partial";
+        std::ofstream out(temp, std::ios::trunc);
+        out << view.fps << ' ' << view.output_height << ' ' << view.mods_enabled << '\n';
+        out.close();
+        if (!out) return false;
+        if (ReplaceFileFromAppW(path.c_str(), temp.c_str(), nullptr, 0, nullptr, nullptr)) return true;
+        return GetLastError() == ERROR_FILE_NOT_FOUND && MoveFileFromAppW(temp.c_str(), path.c_str());
+    } catch (...) { return false; }
+}
+
+std::wstring lowercase(const hstring& name) {
+    std::wstring s(name.c_str(), name.size());
+    for (auto& c : s) if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
+    return s;
+}
+
+bool safe_item(const IStorageItem& item) {
+    const std::wstring name = lowercase(item.Name());
+    return !name.empty() && name.front() != L'.' && name.back() != L'.' && name.back() != L' ' &&
+        name.find_first_of(L"\\/:*?\"<>|") == std::wstring::npos &&
+        !(static_cast<unsigned>(item.Attributes()) & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+bool allowed_data(const std::wstring& name, bool textures, unsigned depth) {
+    const auto dot = name.rfind(L'.');
+    if (dot == std::wstring::npos) return false;
+    const auto ext = std::wstring_view(name).substr(dot);
+    if (textures) return name == L"pack.json" || (ext == L".png" && name.starts_with(L"tex1_"));
+    if (depth == 0) return name == L"code.ips" || name == L"code.bps";
+    // Never import host libraries, executable files, scripts or guest binaries
+    // outside the permitted RomFS folders. File associations also filter USB.
+    static constexpr std::wstring_view types[] = {
+        L".ips", L".bps", L".stub", L".bin", L".pkg", L".bctex",
+        L".bfont", L".buct", L".bcwav", L".bcstm", L".bclyt", L".bclim",
+        L".bcmdl", L".bcsar", L".bmsad", L".bmsld", L".bmslink", L".bmssd",
+        L".bmssv", L".bmscc", L".bmscu", L".bmsnav", L".bmses", L".bmsat",
+        L".bmsmd", L".bmsbk", L".bmscp", L".bmsrs", L".bmsms", L".xml",
+        L".json", L".png", L".ogg", L".wav", L".flac", L".mp3"
+    };
+    return std::find(std::begin(types), std::end(types), ext) != std::end(types);
+}
+
+unsigned copy_tree(const StorageFolder& src, const StorageFolder& dst, bool textures, unsigned depth) {
+    if (depth > 32) throw_hresult(E_INVALIDARG);
+    unsigned files = 0;
+    for (uint32_t first = 0;;) {
+        const auto items = src.GetItemsAsync(first, 64).get();
+        if (!items.Size()) break;
+        for (const auto& item : items) {
+            if (!safe_item(item)) continue;
+            const hstring name = item.Name();
+            const auto lower = lowercase(name);
+            if (item.IsOfType(StorageItemTypes::Folder)) {
+                if (!textures && depth == 0 && lower != L"romfs" && lower != L"romfs_ext") continue;
+                auto child = dst.CreateFolderAsync(name, CreationCollisionOption::FailIfExists).get();
+                files += copy_tree(item.as<StorageFolder>(), child, textures, depth + 1);
+            } else if (item.IsOfType(StorageItemTypes::File) && allowed_data(lower, textures, depth)) {
+                item.as<StorageFile>().CopyAsync(dst, name, NameCollisionOption::FailIfExists).get();
+                if (lower != L"pack.json") ++files;
+            }
+        }
+        first += items.Size();
+    }
+    return files;
+}
+
+StorageFolder subfolder(const StorageFolder& parent, const wchar_t* name) {
+    auto item = parent.TryGetItemAsync(name).get();
+    if (!item || !safe_item(item) || !item.IsOfType(StorageItemTypes::Folder)) return nullptr;
+    return item.as<StorageFolder>();
+}
+
+// Run only on an MTA worker. A pack becomes visible to the runtime in one move
+// after its last file arrives. Never replace a user's existing pack.
+std::string import_usb() {
+    const auto local = ApplicationData::Current().LocalFolder();
+    const auto open = CreationCollisionOption::OpenIfExists;
+    auto user = local.CreateFolderAsync(L"user", open).get();
+    auto mods = user.CreateFolderAsync(L"mods", open).get();
+    unsigned added = 0, duplicate = 0, packs = 0;
+    const auto drives = KnownFolders::RemovableDevices().GetFoldersAsync().get();
+    if (!drives.Size()) return "CONECTE O USB E TENTE NOVAMENTE";
+    for (const auto& drive : drives) {
+        auto root = subfolder(drive, L"MSR");
+        if (!root) continue;
+        for (bool textures : {false, true}) {
+            auto src = subfolder(root, textures ? L"textures" : L"mods");
+            if (!src) continue;
+            auto dst = mods.CreateFolderAsync(textures ? L"textures" : L"game", open).get();
+            const auto folders = src.GetFoldersAsync().get();
+            for (const auto& folder : folders) {
+                if (!safe_item(folder)) continue;
+                const auto name = folder.Name();
+                if (dst.TryGetItemAsync(name).get()) { ++duplicate; continue; }
+                auto stage = local.CreateFolderAsync(L".msr-import", CreationCollisionOption::GenerateUniqueName).get();
+                try {
+                    if (!copy_tree(folder, stage, textures, 0)) {
+                        stage.DeleteAsync(StorageDeleteOption::PermanentDelete).get();
+                        continue;
+                    }
+                    const auto final = fs::path(dst.Path().c_str()) / name.c_str();
+                    if (!MoveFileFromAppW(stage.Path().c_str(), final.c_str())) throw_last_error();
+                    if (textures) ++packs;
+                    else ++added;
+                } catch (...) {
+                    try { stage.DeleteAsync(StorageDeleteOption::PermanentDelete).get(); } catch (...) {}
+                    throw;
+                }
+            }
+        }
+    }
+    if (added || packs) {
+        std::string report = std::to_string(added) + " MODS / " + std::to_string(packs) + " PACOTES SALVOS";
+        if (duplicate) report += " / " + std::to_string(duplicate) + " REPETIDOS";
+        return report;
+    }
+    return duplicate ? "PACOTES JA INSTALADOS" : "NENHUM PACOTE EM MSR/MODS OU MSR/TEXTURES";
+}
+}
 
 class Host : public implements<Host, IFrameworkView> {
 #ifdef MSR_UWP_RUNTIME_LINKED
@@ -49,6 +192,7 @@ class Host : public implements<Host, IFrameworkView> {
     CoreWindow::VisibilityChanged_revoker visibility_event;
     CoreWindow::Activated_revoker focus_event;
     CoreWindow::Closed_revoker closed_event;
+    CoreWindow::KeyDown_revoker key_event;
     DisplayInformation::DpiChanged_revoker dpi_event;
     com_ptr<ID3D12Device> device;
     com_ptr<ID3D12CommandQueue> queue;
@@ -67,7 +211,10 @@ class Host : public implements<Host, IFrameworkView> {
     platform::FrontendBackdrop backdrop;
     platform::FrontendState frontend_state{};
     bool frontend_valid = false;
-    bool game_data_missing = false;
+    platform::Launcher launcher;
+    std::string local_path, game_path;
+    std::uint32_t previous_buttons = 0;
+    bool suppress_gamepad = false;
     unsigned frontend_width = 0, frontend_height = 0;
 
     void load_backdrop() {
@@ -97,60 +244,126 @@ class Host : public implements<Host, IFrameworkView> {
         frontend_valid = false;
     }
 
-#ifdef MSR_UWP_RUNTIME_LINKED
-    void prepare_runtime(hstring local, hstring installed) {
+    void prepare_runtime() {
+        // Inspect data without launching the runtime. Only the Start action
+        // may consume the process-wide single-session latch.
         auto weak = get_weak();
-        // File-system metadata checks stay off the UI thread. The worker only
-        // captures paths and a weak host; starting the session stays on the UI.
-        std::thread([weak, local, installed] {
-            bool missing = true;
+        launcher.view.busy = true;
+        std::thread([weak] {
             try {
-                std::error_code game_error, module_error;
-                const auto game = std::filesystem::path(local.c_str()) / L"game.cci";
-                const auto module = std::filesystem::path(installed.c_str()) / L"msr_aot.dll";
-                const bool have_game = std::filesystem::is_regular_file(game, game_error);
-                const bool have_module = std::filesystem::is_regular_file(module, module_error);
-                missing = !have_game || !have_module || game_error || module_error;
-            } catch (...) {
-                OutputDebugStringW(L"MSR UWP: could not inspect game data paths.\n");
-            }
-            try {
-                struct Apartment {
-                    Apartment() { winrt::init_apartment(apartment_type::multi_threaded); }
-                    ~Apartment() { winrt::uninit_apartment(); }
-                } apartment;
+                Apartment apartment;
+                const auto local = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+                const auto installed = Windows::ApplicationModel::Package::Current().InstalledLocation().Path();
+                const auto package = fs::path(installed.c_str());
+                auto game = package / L"game.cci";
+                std::error_code ec;
+                if (!fs::is_regular_file(game, ec)) game = fs::path(local.c_str()) / L"game.cci";
+                const bool has_game = fs::is_regular_file(game, ec);
+                const bool has_module = fs::is_regular_file(package / L"msr_aot.dll", ec);
+                unsigned fps = 60, height = 0;
+                bool mods = true;
+                std::ifstream in(settings_path());
+                if (!(in >> fps >> height >> mods)) { fps = 60; height = 0; mods = true; }
                 if (auto self = weak.get()) {
-                    self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak, local, missing] {
+                    self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak, local, game, has_game, has_module, fps, height, mods] {
                         if (auto host = weak.get()) {
                             if (host->closed) return;
-                            host->game_data_missing = missing;
-                            host->frontend_valid = false;
-                            if (missing) {
-                                OutputDebugStringW(L"MSR UWP: game.cci or packaged msr_aot.dll is missing; runtime not started.\n");
-                                return;
-                            }
-#ifdef MSR_PICA_DX12
-                            // The file check can finish before the first draw.
-                            // Let GX use the host device from its first batch.
-                            if (!host->device) {
-                                try { host->create_device(); }
-                                catch (hresult_error const& error) {
-                                    host->release_device();
-                                    OutputDebugStringW(error.message().c_str());
-                                    // The normal draw loop retries device creation.
-                                }
-                            }
+                            host->local_path = winrt::to_string(local);
+                            host->game_path = winrt::to_string(hstring(game.c_str()));
+                            host->launcher.set_options(fps, height);
+                            host->launcher.view.mods_enabled = mods;
+                            host->launcher.view.busy = false;
+#ifdef MSR_UWP_RUNTIME_LINKED
+                            host->launcher.view.game_ready = has_game && has_module;
 #endif
-                            host->runtime.start(winrt::to_string(local));
+                            host->resize = true;
                         }
                     });
                 }
-            } catch (hresult_error const&) {
-                // The dispatcher can close while the file check is finishing.
+            } catch (...) {
+                try {
+                    if (auto self = weak.get()) self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak] {
+                        if (auto host = weak.get()) {
+                            host->launcher.view.busy = false;
+                            host->launcher.view.message = "ERRO AO LER DADOS LOCAIS";
+                        }
+                    });
+                } catch (...) {} // Dispatcher already closed.
             }
         }).detach();
     }
+
+    void import_mods() {
+        auto weak = get_weak();
+        launcher.view.busy = true;
+        launcher.view.message = "IMPORTANDO DO USB...";
+        try {
+            std::thread([weak] {
+                try {
+                    Apartment apartment;
+                    std::string report;
+                    try { report = import_usb(); }
+                    catch (const hresult_error& e) {
+                        OutputDebugStringW(e.message().c_str());
+                        report = e.code() == HRESULT_FROM_WIN32(ERROR_DISK_FULL) ?
+                            "ESPACO INSUFICIENTE" : "ERRO DE LEITURA OU COPIA USB";
+                    } catch (...) { report = "ERRO AO COPIAR PACOTES"; }
+                    if (auto self = weak.get()) self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak, report] {
+                        if (auto host = weak.get()) {
+                            if (host->closed) return;
+                            host->launcher.view.busy = false;
+                            host->launcher.view.message = report;
+                        }
+                    });
+                } catch (...) {} // Dispatcher already closed.
+            }).detach();
+        } catch (...) {
+            launcher.view.busy = false;
+            launcher.view.message = "ERRO AO INICIAR COPIA";
+        }
+    }
+
+    bool in_launcher() const {
+#ifdef MSR_UWP_RUNTIME_LINKED
+        return runtime.status() == 0;
+#else
+        return true;
 #endif
+    }
+
+    void navigate(platform::LauncherKey key) {
+        if (closed || suspended || !focused || !in_launcher()) return;
+        using Action = platform::LauncherAction;
+        const auto old_height = launcher.view.output_height;
+        switch (launcher.press(key)) {
+        case Action::Start:
+#ifdef MSR_UWP_RUNTIME_LINKED
+            if (launcher.view.game_ready) {
+                try { if (!device) create_device(); }
+                catch (const hresult_error&) {
+                    release_device();
+                    launcher.view.message = "ERRO AO INICIAR DIRECTX 12";
+                    break;
+                }
+                suppress_gamepad = true;
+                platform::set_pad({});
+                runtime.start(local_path, game_path, launcher.view.fps, launcher.view.mods_enabled);
+            }
+#endif
+            break;
+        case Action::ImportGame:
+            launcher.view.message = "DADOS DO JOGO OU MODULO AOT AUSENTES";
+            break;
+        case Action::ImportMods:
+            import_mods();
+            break;
+        case Action::SaveOptions:
+            if (old_height != launcher.view.output_height) resize = true;
+            if (!save_options(launcher.view)) launcher.view.message = "ERRO AO SALVAR CONFIGURACOES";
+            break;
+        case Action::None: break;
+        }
+    }
 
     void check_device() {
         check_hresult(device->GetDeviceRemovedReason());
@@ -206,6 +419,13 @@ class Host : public implements<Host, IFrameworkView> {
         const double scale = DisplayInformation::GetForCurrentView().LogicalDpi() / 96.0;
         unsigned w = std::max(1u, static_cast<unsigned>(b.Width * scale));
         unsigned h = std::max(1u, static_cast<unsigned>(b.Height * scale));
+        // Resolution controls swap-chain output. PICA still renders the guest
+        // framebuffer at its native size. Preserve the window aspect ratio.
+        if (launcher.view.output_height) {
+            w = std::clamp(unsigned(double(w) * launcher.view.output_height / h + 0.5), 1u,
+                unsigned(D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION));
+            h = launcher.view.output_height;
+        }
         if (swap && width == w && height == h && back[0]) { resize = false; return; }
         if (!device) create_device();
         wait_gpu();
@@ -301,7 +521,26 @@ class Host : public implements<Host, IFrameworkView> {
             p.lx = r.LeftThumbstickX; p.ly = r.LeftThumbstickY;
             p.rx = r.RightThumbstickX; p.ry = r.RightThumbstickY;
         }
-        // The runtime applies menu mapping when consuming this snapshot.
+        if (in_launcher()) {
+            using Key = platform::LauncherKey;
+            if (p.ly > .6) p.buttons |= platform::DUp;
+            if (p.ly < -.6) p.buttons |= platform::DDown;
+            if (p.lx < -.6) p.buttons |= platform::DLeft;
+            if (p.lx > .6) p.buttons |= platform::DRight;
+            const auto down = p.buttons & ~previous_buttons;
+            previous_buttons = p.buttons;
+            if (down & platform::East) navigate(Key::Back);
+            else if (down & platform::South) navigate(Key::Accept);
+            else if (down & platform::DUp) navigate(Key::Up);
+            else if (down & platform::DDown) navigate(Key::Down);
+            else if (down & platform::DLeft) navigate(Key::Left);
+            else if (down & platform::DRight) navigate(Key::Right);
+            platform::set_pad({});
+            return;
+        }
+        // A held Start selection must not become the first gameplay input.
+        if (suppress_gamepad && !p.buttons) suppress_gamepad = false;
+        if (suppress_gamepad) p = {};
         platform::set_pad(platform::map_pad(p, false));
     }
 
@@ -318,12 +557,14 @@ class Host : public implements<Host, IFrameworkView> {
             platform::FrontendState state{};
             state.gamepad_connected = gamepad_connected;
             state.buttons = buttons;
+            state.launcher = launcher.view;
 #ifdef MSR_UWP_RUNTIME_LINKED
             state.runtime_linked = true;
             state.runtime_status = runtime_status;
-            state.game_data_missing = game_data_missing;
+            state.game_data_missing = !launcher.view.busy && !launcher.view.game_ready;
 #endif
             if (!frontend_valid || frontend_width != width || frontend_height != height ||
+                frontend_state.launcher != state.launcher ||
                 frontend_state.runtime_linked != state.runtime_linked ||
                 frontend_state.runtime_status != state.runtime_status ||
                 frontend_state.game_data_missing != state.game_data_missing ||
@@ -392,6 +633,22 @@ public:
         dispatcher = w.Dispatcher();
         visible = w.Visible();
         auto weak = get_weak();
+        key_event = w.KeyDown(auto_revoke, [weak](auto const&, auto const& e) {
+            if (e.KeyStatus().WasKeyDown) return;
+            if (auto host = weak.get()) {
+                using V = Windows::System::VirtualKey;
+                using K = platform::LauncherKey;
+                switch (e.VirtualKey()) {
+                case V::Up: host->navigate(K::Up); break;
+                case V::Down: host->navigate(K::Down); break;
+                case V::Left: host->navigate(K::Left); break;
+                case V::Right: host->navigate(K::Right); break;
+                case V::Enter: host->navigate(K::Accept); break;
+                case V::Escape: host->navigate(K::Back); break;
+                default: break;
+                }
+            }
+        });
         size_event = w.SizeChanged(auto_revoke, [weak](auto const&, auto const&) {
             if (auto self = weak.get()) self->resize = true;
         });
@@ -427,15 +684,11 @@ public:
             OutputDebugStringW(L"MSR UWP: could not load mission artwork.\n");
             OutputDebugStringW(error.message().c_str());
         }
-#ifdef MSR_UWP_RUNTIME_LINKED
-        const auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
-        const auto installed = Windows::ApplicationModel::Package::Current().InstalledLocation().Path();
-        try { prepare_runtime(folder, installed); }
-        catch (std::exception const&) {
-            game_data_missing = true;
-            OutputDebugStringW(L"MSR UWP: could not start game data inspection; runtime not started.\n");
+        try { prepare_runtime(); }
+        catch (...) {
+            launcher.view.busy = false;
+            launcher.view.message = "ERRO AO VERIFICAR DADOS";
         }
-#endif
     }
     void Run() {
         while (!closed) {
@@ -459,7 +712,7 @@ public:
         closed = true;
         activated_event.revoke(); suspending_event.revoke(); resuming_event.revoke();
         size_event.revoke(); visibility_event.revoke(); focus_event.revoke();
-        closed_event.revoke(); dpi_event.revoke();
+        closed_event.revoke(); key_event.revoke(); dpi_event.revoke();
         platform::set_pad({});
 #ifdef MSR_UWP_RUNTIME_LINKED
         runtime.stop();

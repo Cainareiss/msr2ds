@@ -4,6 +4,7 @@
 // and visits triangles in draw order, including across state changes.
 #include "pica_batch.h"
 #include "pica_device.h"
+#include "pica_packs.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -223,7 +224,7 @@ Batch& batch() {
 }
 }
 extern "C" int msr_pica_submit(const MsrPicaDraw *d) {
-    try { if (d && msr_pica_available() && batch().submit(*d)) return 1; } catch (...) {}
+    try { if (d && msr_pica_available()) { MsrPicaPackDraw packed(*d); if (batch().submit(packed.draw)) return 1; } } catch (...) {}
     batch().flush(); ++stats.fallback; return 0;
 }
 extern "C" void msr_pica_flush(void) { batch().flush(); }

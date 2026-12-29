@@ -68,4 +68,25 @@ int main() {
     msr::uwp::FrontendBackdrop invalid{400,240,{0}};
     msr::uwp::render_frontend(1280,720,pixels,{},&invalid);
     assert(pixels==pending);
+    msr::uwp::FrontendState menu{};
+    menu.runtime_linked=true;
+    menu.launcher.game_ready=true;
+    auto render=[&] { msr::uwp::render_frontend(640,360,pixels,menu); return pixels; };
+    const auto home=render();
+    menu.launcher.selection=1;
+    assert(render()!=home);
+    menu.launcher.page=msr::uwp::LauncherPage::Mods;
+    const auto mods=render();
+    menu.launcher.mods_enabled=false;
+    assert(render()!=mods);
+    menu.launcher.page=msr::uwp::LauncherPage::Settings;
+    const auto settings=render();
+    assert(settings!=mods && settings!=home);
+    menu.launcher.output_height=1080;
+    const auto hd=render();
+    assert(hd!=settings);
+    menu.launcher.busy=true;
+    menu.launcher.message=std::string(4096,'W');
+    assert(render()!=hd);
+    for(std::size_t i=3;i<pixels.size();i+=4) assert(pixels[i]==255);
 }

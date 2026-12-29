@@ -2,7 +2,7 @@
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap mp">
-  <Identity Name="Cainareiss.MsrUwp" Publisher="CN=Cainareiss" Version="0.2.0.0" />
+  <Identity Name="Cainareiss.MsrUwp" Publisher="CN=Cainareiss" Version="0.3.0.0" />
   <mp:PhoneIdentity PhoneProductId="f8a8f925-b54a-4047-81c8-a7a7c8f5136f" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties><DisplayName>MSR UWP Preview</DisplayName><PublisherDisplayName>Cainareiss</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" /></Dependencies>
@@ -15,6 +15,53 @@
         <uap:SplashScreen Image="Assets\Splash.png" />
         <uap:InitialRotationPreference><uap:Rotation Preference="landscape" /></uap:InitialRotationPreference>
       </uap:VisualElements>
+      <Extensions>
+        <uap:Extension Category="windows.fileTypeAssociation">
+          <uap:FileTypeAssociation Name="msrmods">
+            <uap:SupportedFileTypes>
+              <uap:FileType>.ips</uap:FileType>
+              <uap:FileType>.bps</uap:FileType>
+              <uap:FileType>.stub</uap:FileType>
+              <uap:FileType>.bin</uap:FileType>
+              <uap:FileType>.pkg</uap:FileType>
+              <uap:FileType>.bctex</uap:FileType>
+              <uap:FileType>.bfont</uap:FileType>
+              <uap:FileType>.buct</uap:FileType>
+              <uap:FileType>.bcwav</uap:FileType>
+              <uap:FileType>.bcstm</uap:FileType>
+              <uap:FileType>.bclyt</uap:FileType>
+              <uap:FileType>.bclim</uap:FileType>
+              <uap:FileType>.bcmdl</uap:FileType>
+              <uap:FileType>.bcsar</uap:FileType>
+              <uap:FileType>.bmsad</uap:FileType>
+              <uap:FileType>.bmsld</uap:FileType>
+              <uap:FileType>.bmslink</uap:FileType>
+              <uap:FileType>.bmssd</uap:FileType>
+              <uap:FileType>.bmssv</uap:FileType>
+              <uap:FileType>.bmscc</uap:FileType>
+              <uap:FileType>.bmscu</uap:FileType>
+              <uap:FileType>.bmsnav</uap:FileType>
+              <uap:FileType>.bmses</uap:FileType>
+              <uap:FileType>.bmsat</uap:FileType>
+              <uap:FileType>.bmsmd</uap:FileType>
+              <uap:FileType>.bmsbk</uap:FileType>
+              <uap:FileType>.bmscp</uap:FileType>
+              <uap:FileType>.bmsrs</uap:FileType>
+              <uap:FileType>.bmsms</uap:FileType>
+              <uap:FileType>.xml</uap:FileType>
+              <uap:FileType>.json</uap:FileType>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.ogg</uap:FileType>
+              <uap:FileType>.wav</uap:FileType>
+              <uap:FileType>.flac</uap:FileType>
+              <uap:FileType>.mp3</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap:FileTypeAssociation>
+        </uap:Extension>
+      </Extensions>
     </Application>
   </Applications>
+  <Capabilities>
+    <uap:Capability Name="removableStorage" />
+  </Capabilities>
 </Package>
