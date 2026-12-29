@@ -84,7 +84,9 @@ jobs:
           $tools = Get-ChildItem (Join-Path $vs 'VC\Tools\MSVC') -Directory |
             Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
           $dumpbin = Join-Path $tools.FullName 'bin\Hostx64\x64\dumpbin.exe'
-          $exe = Join-Path $env:GITHUB_WORKSPACE 'build-uwp-real-host\bin\MSR-UWP.exe'
+          $executables = @(Get-ChildItem (Join-Path $env:GITHUB_WORKSPACE 'build-uwp-real-host\bin') -Filter 'MSR-UWP.exe' -File -Recurse)
+          if ($executables.Count -ne 1) { throw "Expected one linked UWP host executable, found $($executables.Count)" }
+          $exe = $executables[0].FullName
           $imports = & $dumpbin /imports $exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $imports | Set-Content uwp-real-host-imports.txt

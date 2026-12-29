@@ -52,6 +52,10 @@ The **runtime-link probe** in `tests/` only returns an error from `msr_uwp_game_
 
 ## Game data and frontend
 
+![Themed frontend with missing game data](docs/frontend.png)
+
+*Offscreen capture from the shared frontend renderer, configured for a linked runtime with missing game data. This is not an Xbox screenshot, a running UWP/D3D12 session or gameplay.*
+
 The themed frontend is drawn by the shared CPU renderer in `frontend.cpp` and presented by D3D12. WIC decodes the packaged `Assets/mission.png` once; the host caches the composed screen until state or dimensions change. Font masks are embedded with their [DejaVu license](third_party/DejaVu-LICENSE.txt). Neither WIC nor the font renderer introduces another graphics backend.
 
 Before starting the linked runtime, a background worker checks for `game.cci` in `ApplicationData.Current.LocalFolder` and `msr_aot.dll` in the installed package. If either is absent, the frontend displays **DADOS DO JOGO AUSENTES** and the runtime is not started. Add the required files and reopen the app. File checks do not establish that a dump or module is valid; runtime compatibility checks still apply when execution starts.
