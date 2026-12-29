@@ -108,7 +108,13 @@ static uint64_t now_ns(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)(t.tv_sec - t0.tv_sec) * 1000000000ull + (uint64_t)(t.tv_nsec - t0.tv_nsec);
 }
-uint64_t k_ticks(void) { return (uint64_t)((__uint128_t)now_ns() * TICKS_PER_SEC / 1000000000ull); }
+static uint64_t ns_to_ticks(uint64_t ns) {
+    /* Exact quotient/remainder conversion without a 128-bit compiler runtime.
+       TICKS_PER_SEC < 1e9, so neither partial product overflows uint64_t. */
+    return (ns / 1000000000ull) * TICKS_PER_SEC +
+           ((ns % 1000000000ull) * TICKS_PER_SEC) / 1000000000ull;
+}
+uint64_t k_ticks(void) { return ns_to_ticks(now_ns()); }
 
 /* (#37, 2.5.4) The kernel's lock (K): the frame thread's waits for it, and who held it meanwhile. 2.5.3's log from a
    Galaxy S25+ (the game's threads at nice -8): in the late frames the game's thread was still off the processor ~8-11 ms
@@ -1463,7 +1469,7 @@ static void svc_body(CPU *c, uint32_t num, uint32_t pc) {
         static _Atomic uint32_t timer_return;   /* (the release's: release.h; looked up at the first reading) */
         if (!timer_return) timer_return = msr_addr(FrameTimerReturn);
         if (c->r[14] == timer_return) ns = frame_stamp_ns(c, ns);   /* the game's frame timer: its frame's VBlank (#73) */
-        const uint64_t ticks = (uint64_t)((__uint128_t)ns * TICKS_PER_SEC / 1000000000ull);
+        const uint64_t ticks = ns_to_ticks(ns);
         c->r[0] = (uint32_t)ticks; c->r[1] = (uint32_t)(ticks >> 32); (void)get_tick_lo; (void)get_tick_hi; return; }
     case 0x2D: { /* ConnectToPort: r1 name -> r1 session */
         const char *name = (const char *)(g_mem + c->r[1]);

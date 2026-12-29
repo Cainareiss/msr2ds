@@ -61,9 +61,14 @@ if ($PngSource) {
     if (-not $ZlibSource) { throw "PngSource requires ZlibSource in a UWP build" }
     $cmakeArgs += "-DMSR_PNG_SOURCE=$((Resolve-Path -LiteralPath $PngSource).Path)"
 }
+# CMake writes compiler paths into generated .cmake files. Forward slashes
+# prevent SDK paths such as C:\Program Files from becoming escape sequences.
+$cmakeArgs = @($cmakeArgs | ForEach-Object { $_.Replace('\', '/') })
 & cmake @cmakeArgs 2>&1 | Tee-Object -FilePath (Join-Path $BuildRoot 'runtime-configure.log')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& cmake --build $BuildRoot --config $Configuration --target msr-native --parallel 2 2>&1 |
+# Compile independent units after a failure so one CI run reports the complete
+# porting error set. Ninja still returns failure when any unit does not build.
+& cmake --build $BuildRoot --config $Configuration --target msr-native --parallel 2 -- -k 0 2>&1 |
     Tee-Object -FilePath (Join-Path $BuildRoot 'runtime-build.log')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

@@ -1,90 +1,109 @@
 # MSR UWP / Xbox — runtime integration
 
-This experimental port uses **Direct3D 12 only** for UWP presentation. The host receives CPU-rendered PICA scanout through a frame bridge and supplies Xbox controller snapshots to the runtime. The upstream desktop build remains the default when `MSR_UWP_BRIDGE` is off.
+This experimental port uses **Direct3D 12 exclusively** for presentation. The tree contains a UWP build path for the actual native runtime, a platform compatibility layer, and a themed host. This document describes the implementation; it does **not** assert that the current Windows build, package installation or game boot has passed. Consult the logs for the exact commit being tested.
 
-## Current behavior
+## Runtime and platform architecture
 
-Without a linked runtime, the host displays a diagnostic screen with the platform, runtime and controller status. With a runtime library linked, it distinguishes waiting for the first valid frame, a failed session and a completed session. Linking a library or displaying this screen does not establish that the game has booted.
+`MSR_UWP_BRIDGE=ON` selects the software PICA renderer and the headless scanout adapter. The runtime publishes CPU-rendered frames through the bridge; the UWP host uploads BGRA pixels using a D3D12 queue, resource transitions and a fence. Xbox controller snapshots travel in the opposite direction. Vulkan/OpenGL renderers, shader compilation steps and the desktop launcher are excluded from this configuration.
 
-![Offscreen capture of the diagnostic frontend](docs/frontend.png)
+A `WindowsStore` build additionally selects `MSR_UWP_PACKAGED` and builds `msr-native` as a static library. Its platform services are implemented in [`compat/`](compat/):
 
-**Image provenance:** `docs/frontend.png` is an offscreen capture of `frontend.cpp`, made with the shared CPU renderer used by the host. It is not a screenshot of a running UWP app, an Xbox, a Direct3D 12 presentation test or a running game. `capture_frontend.cpp` renders the same default screen to a PPM file without starting the runtime.
+| Service | Packaged implementation |
+| --- | --- |
+| SDL-facing runtime calls | A source compatibility subset in `sdl_platform.cpp` and local `SDL3/` headers; no desktop SDL binary |
+| Threads and synchronization | pthread-facing compatibility backed by C++/Windows primitives; the host reserves a 64 MiB default thread stack for guest workers |
+| POSIX-facing calls | Timing, directory enumeration, environment and file-operation adapters for the calls used by the runtime |
+| Audio | Stereo PCM16 output through an XAudio2 source voice and the default playback device |
+| Local saves | Actual filesystem reads/writes under the app's writable user root; packaged replacement uses `ReplaceFileFromAppW`/`MoveFileFromAppW` |
+| Logging and memory information | UWP-specific logging and `MemoryManager` queries |
+| Cloud save sync, Discord IPC and local multi-process co-op | Disabled in packaged builds; no desktop processes or IPC clients are launched |
 
-When the runtime publishes a valid frame, the host uploads it through a D3D12 command queue, resource transitions and a fence. Presentation currently shows the raw top LCD at **400 × 240**, fitted to the window. The bottom LCD is decoded and passed to the compositor to update menu/HUD classification, input mapping and trigger-related state. Its pixels and the compositor's quads are **not rendered** by the host. Widescreen composition, bottom-screen presentation and a touch UI remain unfinished.
+The compatibility layer is a supported subset for this runtime, not a complete replacement for SDL or POSIX. Unsupported desktop actions remain unavailable. Opening folders through the desktop shell reports that it is unavailable; the packaged mods path does not search another application's Azahar data directory. Online co-op's desktop network dependency path is also excluded.
 
-## Software runtime build
+Guest memory keeps its **4 GiB virtual address reservation**. The UWP path initially commits the first **512 MiB** covering the defined guest windows. Additional guest regions and buffers used for file I/O receive explicit commits. It uses `VirtualAllocFromApp` rather than the desktop access-violation commit handler. This is a memory-management implementation, not a demonstration that all guest mappings or Xbox memory budgets are already validated.
 
-`MSR_UWP_BRIDGE=ON` selects the software PICA pipeline and headless scanout adapter. It excludes the Vulkan and OpenGL renderers, shader generator/compiler steps, ImGui Vulkan backend, Vulkan queue/renderpass helpers and desktop launcher. Transfer hooks retain the existing CPU copy paths. The shared settings/overlay logic remains available without a graphics backend.
+Shared interfaces still need Vulkan **headers** for their types, but this build does not link the Vulkan graphics loader. When building the separate Linux bridge, upstream SDL can still provide host services with its graphics backends disabled. Packaged UWP uses the compatibility target instead.
 
-Vulkan **headers** remain a compile-time dependency because shared interfaces still declare Vulkan types. This configuration does not require linking the Vulkan loader or a Vulkan graphics driver. When built through `MSR_SDL3_SOURCE`, SDL's render/GPU backends are disabled, including its Direct3D 11 backend; the UWP host owns Direct3D 12 presentation.
+## Building the real UWP runtime
 
-For a desktop headless diagnostic build, use a 64-bit GCC/Clang toolchain, CMake, SDL3, Vulkan headers, zstd and the other upstream native dependencies:
+Use Windows x64 with Visual Studio C++/UWP tools, the Windows SDK and Store CRT, C++/WinRT headers, LLVM `clang-cl`, CMake, Ninja and MSBuild. The runtime's GNU C constructs require the Clang frontend; the generated libraries use the MSVC ABI. [`build_runtime.ps1`](build_runtime.ps1) initializes the UWP developer environment and selects [`cmake/windowsstore-clangcl.cmake`](cmake/windowsstore-clangcl.cmake).
 
-```sh
-cmake -S native -B build-uwp-bridge -G Ninja \
-  -DMSR_UWP_BRIDGE=ON \
-  -DMSR_SDL3_SOURCE=/path/to/SDL3
-cmake --build build-uwp-bridge --target msr-native
-python3 uwp/check_headless_runtime.py build-uwp-bridge/msr-native
+Provide source checkouts for zstd and Vulkan-Headers. zlib and libpng are optional source dependencies; the real-runtime CI enables both. Dependencies are built with the same WindowsStore toolchain. A Linux archive, MinGW archive or desktop SDL library is not a substitute for these UWP libraries.
+
+Example from the repository root, with paths and SDK version adjusted to the installed tools:
+
+```powershell
+$sdk = "10.0.26100.0"
+./uwp/build_runtime.ps1 -WindowsSdkVersion $sdk `
+  -ZstdSource C:/src/zstd -VulkanHeaders C:/src/Vulkan-Headers `
+  -ZlibSource C:/src/zlib -PngSource C:/src/libpng `
+  -BuildRoot ./build-uwp-runtime
+
+$props = (Resolve-Path ./build-uwp-runtime/msr-uwp-runtime-Release.props).Path
+msbuild uwp/MSR-UWP.vcxproj /m /t:Rebuild `
+  /p:Configuration=Release /p:Platform=x64 `
+  "/p:WindowsTargetPlatformVersion=$sdk" "/p:MSRRuntimeProps=$props" `
+  /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false
 ```
 
-The executable accepts upstream arguments such as `--play --dump <file> --module <file>`, plus `--user-dir <writable-root>`. It has no window and publishes frames inside its own process. Loading a game requires the player's own decrypted game dump and a matching recompiled module. The check script needs neither: it checks ELF graphics imports and argument error paths.
+The script exports the actual runtime library and its complete link dependencies to `msr-uwp-runtime-Release.props`. The host imports this file through `MSRRuntimeProps`. Manual `MSRRuntimeLibrary` and `MSRRuntimeDependencies` remain available, but the exported props avoid accidentally omitting a dependency. The standalone host project also builds without a linked runtime.
 
-`-DMSR_UWP_RUNTIME_LIBRARY=ON` creates a static library target. A WindowsStore toolchain additionally selects the packaged-module loader. **A Linux archive or a desktop Windows library is not a UWP-compatible runtime library.** The runtime and its dependencies still need to be ported, compiled and linked for the host's x64 UWP ABI.
+The **runtime-link probe** in `tests/` only returns an error from `msr_uwp_game_main`. It checks the optional host linkage path, not the real runtime. Do not package it as the game runtime. The real-runtime build workflow does not use this probe.
 
-## UWP host and files
+## Game data and frontend
 
-Open `MSR-UWP.vcxproj` in Visual Studio with the UWP C++ tools, Windows SDK and C++/WinRT headers, and select x64. The default build contains the diagnostic frontend. It does not contain the game runtime or game data.
+The themed frontend is drawn by the shared CPU renderer in `frontend.cpp` and presented by D3D12. WIC decodes the packaged `Assets/mission.png` once; the host caches the composed screen until state or dimensions change. Font masks are embedded with their [DejaVu license](third_party/DejaVu-LICENSE.txt). Neither WIC nor the font renderer introduces another graphics backend.
 
-After building a compatible runtime, set `MSRRuntimeLibrary` to its static library and `MSRRuntimeDependencies` to its semicolon-separated link dependencies. Set `MSRGameModule` to the locally generated, matching `msr_aot.dll` to include that module in the development package. Do not substitute the CI link-probe library for the real runtime.
+Before starting the linked runtime, a background worker checks for `game.cci` in `ApplicationData.Current.LocalFolder` and `msr_aot.dll` in the installed package. If either is absent, the frontend displays **DADOS DO JOGO AUSENTES** and the runtime is not started. Add the required files and reopen the app. File checks do not establish that a dump or module is valid; runtime compatibility checks still apply when execution starts.
 
-The host starts one runtime session per process on a worker thread. It passes the following locations, where `LocalFolder` is `ApplicationData.Current.LocalFolder`:
+The frontend distinguishes an unlinked runtime, missing data, an idle linked runtime, waiting for a frame, failure and session completion. A linked library or a waiting screen is not evidence that the game has booted.
+
+Set `MSRGameModule` to the player's locally generated, matching x64 UWP `msr_aot.dll` to include it in a development package. The packaged loader accepts that module name through `LoadPackagedLibrary` and retains the dump/runtime compatibility checks. No game dump, recompiled game module or signing key is included here.
 
 | Purpose | Location |
 | --- | --- |
-| Game dump | `LocalFolder/game.cci` |
+| Decrypted game dump | `LocalFolder/game.cci` |
 | Writable user root | `LocalFolder/user` |
 | Settings | `LocalFolder/user/msr/settings.ini` |
 | Logs | `LocalFolder/user/logs` |
 | Native saves | `LocalFolder/user/native-save` |
 | Remembered dump path | `LocalFolder/user/msr/game-path.txt` |
-| AOT module | Package file `msr_aot.dll` |
+| Matching AOT module | Package file `msr_aot.dll` |
 
-The packaged runtime requires an absolute `--user-dir`; the host supplies it. Core settings, log, save and mod-root paths are derived from that directory. The remaining upstream platform services still require a UWP audit. An in-app file importer is not implemented yet.
+The host supplies an absolute `--user-dir`; core settings, logs, saves and mod paths derive from it. An in-app file importer is not implemented. Local save code remains active even though cloud synchronization is disabled. Actual save/load behavior and non-ASCII filesystem paths still require game-level validation.
 
-The packaged loader accepts only `msr_aot.dll` from the package and retains the dump/runtime compatibility checks. No game data, generated game module or signing key is included in the repository. Configure a development signing certificate matching the manifest publisher before deployment. Packaging, installation, module loading and physical Xbox behavior require separate verification.
+## Verification and captures
 
-Host lifecycle handling clears stale controller state and handles visibility/focus changes. Closing requests runtime cancellation, and a process-wide latch prevents a second session from resetting bridge state while old workers could still exist. This is not a complete guest-worker shutdown, suspend/resume or device-loss recovery implementation.
+The [real-runtime workflow](../.github/workflows/uwp-runtime.yml) builds native sources and their UWP dependencies, links the actual host, and audits the final executable's direct imports. The audit requires `d3d12.dll`, rejects other graphics backends and desktop SDL/pthread DLLs, and checks for desktop process, shell and vectored-exception APIs. It is a build-time check, not a substitute for AppContainer execution, Windows App Certification Kit checks or hardware tests.
 
-## Verification
-
-The workflow in [`.github/workflows/uwp-port.yml`](../.github/workflows/uwp-port.yml) separates three kinds of evidence. Consult the result and logs of the relevant commit's run; the table describes coverage, not a claim that a particular run passed.
-
-| Job | Coverage | Does not establish |
-| --- | --- | --- |
-| `portable` | Scanout bounds, HID/frame exchange, paths, session invocation/lifetime, frontend rendering and headless-backend contracts; offscreen frontend artifact | Windows/UWP ABI, D3D12 execution or game boot |
-| `windows-host` | Compiles the actual x64 UWP/D3D12 host and the optional-runtime link path | A compiled real runtime, installed/signed package or Xbox execution |
-| `headless-runtime` | Builds and links the complete software runtime on Linux, checks for graphics-driver imports and exercises argument error paths | UWP compatibility, game loading, audio playback or gameplay |
-
-The Windows **runtime-link probe** implements only `msr_uwp_game_main` returning an error. Its purpose is to compile and link `runtime_session.cpp` and the `MSRRuntimeLibrary` configuration with separate intermediates. It does not implement, simulate or execute the game runtime, and its output is not a distributable game build.
-
-Portable checks can also be run locally:
+Portable checks cover scanout bounds, controller/frame exchange, runtime paths, session lifetime, frontend states, BMP decoding and the headless adapter contract. Run them locally with:
 
 ```sh
 cmake -S uwp -B build-portable -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-portable
 ctest --test-dir build-portable --output-on-failure
-build-portable/msr-uwp-capture frontend.ppm
 ```
 
-The headless contract test compiles the actual adapter with a minimal Vulkan type header and mocked runtime callbacks. Session tests substitute the runtime entry point. These tests deliberately require no game assets.
+The shared renderer can produce an **offscreen** capture without opening game data or starting the runtime:
 
-## Remaining integration work
+```sh
+magick uwp/Assets/mission.png -type TrueColor BMP3:mission.bmp
+build-portable/msr-uwp-capture frontend.ppm mission.bmp --runtime-linked
+magick frontend.ppm frontend.png
+```
 
-1. Replace or isolate the remaining SDL3 facilities: official SDL3 does not support WinRT/UWP. Audio/input/event services still use its API.
-2. Port pthread/POSIX synchronization, timing, GNU atomics/TLS and desktop process/filesystem calls; validate the guest's 4 GiB memory strategy in AppContainer.
-3. Produce and link the real runtime and generated module with a compatible x64 UWP toolchain/ABI, then verify package loading and game boot on Windows and Xbox.
-4. Adapt audio, complete bottom-screen/widescreen composition and touch/menu input, and validate saves with actual game execution.
-5. Implement coordinated worker shutdown, runtime suspend/resume and D3D12 device-loss recovery; verify these on hardware.
+`--runtime-linked` selects the linked-build UI with missing game data. It does not prove that a runtime was linked or executed by the capture tool. Omit the flag for the unlinked state. The BMP input is optional; without it the utility renders a plain background. `-type TrueColor` is needed when the PNG uses an indexed palette, because the capture loader accepts uncompressed 24/32-bit BMP.
 
-Upstream licenses remain applicable. See `native/LICENSE` and `license.txt`.
+Captures from this utility are output of the **same frontend renderer used by the host**, not screenshots from an Xbox, a running UWP app, a D3D12 presentation test or gameplay. Session tests substitute the runtime entry point; the headless adapter test substitutes callback dependencies. Neither requires game assets.
+
+The separate Linux software-runtime check can build the full native executable and exercise argument error paths without a dump. Its successful link does not establish WindowsStore compatibility.
+
+## Remaining validation and implementation
+
+- Compile/link the real runtime and dependencies under the selected UWP SDK and pass the final import audit. Inspect the current commit's CI results; source-level compatibility work alone is insufficient.
+- Build and package a matching game AOT module, install a signed development package, and verify dump loading and game boot. No successful Xbox hardware execution is established by the frontend or portable tests.
+- Presentation currently fits the raw **400 × 240 top LCD** to the window. Bottom-screen data updates compositor/menu classification, but its pixels and the compositor's quads are not presented. Widescreen composition, bottom-screen display and touch UI remain unfinished.
+- Validate audible playback, timing, filesystem persistence and the memory budget during actual game execution.
+- Complete coordinated guest/GX-worker shutdown and runtime suspend/resume. Closing requests cancellation, and a process-wide latch prevents an unsafe second invocation; workers are not all joined yet. The host handles focus/visibility changes and has D3D12 device-loss recovery paths, which still need execution tests.
+
+Configure a development certificate matching the manifest publisher before deployment. Upstream licenses remain applicable; see `native/LICENSE` and `license.txt`.
