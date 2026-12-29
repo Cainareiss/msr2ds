@@ -54,6 +54,8 @@ New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
 # Execute the pthread/time/config primitives on the Windows runner. This small
 # console harness uses UWP API headers but is not an AppContainer or game boot.
 & (Join-Path $PSScriptRoot 'compat\test_windows.ps1') -Compiler $clang -BuildRoot (Join-Path $BuildRoot 'platform-tests')
+& (Join-Path $PSScriptRoot 'tests\test_boot_log.ps1') -Compiler $clang -BuildRoot (Join-Path $BuildRoot 'boot-tests') 2>&1 |
+    Tee-Object -FilePath (Join-Path $BuildRoot 'boot-log-test.log')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $cmakeArgs = @("-S", "$repo\native", "-B", $BuildRoot, "-G", "Ninja",
     "-DCMAKE_TOOLCHAIN_FILE=$repo/uwp/cmake/windowsstore-clangcl.cmake",

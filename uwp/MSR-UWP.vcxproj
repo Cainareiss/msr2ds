@@ -50,6 +50,8 @@
   <ItemGroup>
     <ClCompile Include="runtime_session.cpp" Condition="'$(MSRRuntimeLibrary)'!=''" />
     <ClCompile Include="app.cpp" /><ClCompile Include="scanout.cpp" />
+    <ClCompile Include="boot_log.cpp" /><ClInclude Include="boot_log.h" />
+    <ClInclude Include="dx12_requirements.h" />
     <ClCompile Include="launcher.cpp" /><ClInclude Include="launcher.h" />
     <ClCompile Include="frontend.cpp" /><ClInclude Include="frontend.h" />
     <ClInclude Include="frontend_font.h" />

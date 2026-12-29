@@ -1,6 +1,6 @@
 # MSR UWP / Xbox — runtime integration
 
-The experimental Xbox port uses **Direct3D 12** for PICA rasterization and presentation. The UWP host and the native runtime share the same D3D12 device. The portable Linux build exercises the CPU reference path.
+The experimental Xbox port uses **Direct3D 12** for PICA rasterization and presentation. The UWP host and the native runtime share the same D3D12 device. Both host and Windows graphics tests request feature level 11.0 through `dx12_requirements.h`, matching the DirectX 12 capability exposed to UWP on Xbox Series X|S. This does not select a Direct3D 11 backend. The portable Linux build exercises the CPU reference path.
 
 ## Graphics pipeline
 
@@ -96,6 +96,16 @@ Set `MSRGameModule` to the player's locally generated, matching x64 UWP `msr_aot
 | Matching AOT module | Package file `msr_aot.dll` |
 
 The host supplies an absolute `--user-dir`; core settings, logs, saves and mod paths derive from it. A game-dump picker is not implemented; the Mods page imports supported data packs from removable storage. Local save code remains active even though cloud synchronization is disabled. Actual save/load behavior and non-ASCII filesystem paths still require game-level validation.
+
+## Startup diagnostics
+
+Version 0.3.1 corrects the incompatible feature-level-12.0 request that prevented startup on Xbox UWP. The Windows regression fixture rejects that former request and accepts the same shared D3D12 initialization helper used by the host. WARP comparisons now also use that helper.
+
+`boot.log` is opened at the first statements of `wWinMain`, before WinRT and graphics, then bound to **LocalState/boot.log**. It records activation, data inspection, D3D12 device and swap-chain creation, first presentation, Start selection and runtime-worker entry. Each record is flushed. The previous launch is preserved as **LocalState/boot.previous.log**. If LocalState cannot be opened, the fallback is **TempState/MSR-UWP-Boot/boot.log**, obtained through `GetTempPathW`.
+
+These host logs are separate from `LocalState/user/logs/runtime-*.log`, which begin only when the game runtime starts. HRESULT, ordinary C++ exceptions, and best-effort unhandled-exception/terminate records are included. Loader failures before `wWinMain`, fail-fast and OS termination may still bypass application logging. Use Xbox Device Portal's application file explorer for the app's LocalState if activation still fails.
+
+DPI services are optional during startup and fall back to 96 DPI. The host consumes the shell BackRequested action while its existing gamepad path handles B, preventing a normal back press from returning to Dev Home.
 
 ## Verification and captures
 

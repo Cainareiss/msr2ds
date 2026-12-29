@@ -4,6 +4,8 @@
 #include <fileapifromapp.h>
 #include <winrt/Windows.System.h>
 #include "launcher.h"
+#include "boot_log.h"
+#include "dx12_requirements.h"
 #include <d3d12.h>
 #include <dxgi1_4.h>
 #include <wincodec.h>
@@ -34,6 +36,8 @@
 #include <limits>
 #include <vector>
 #include <utility>
+#include <cmath>
+#include <exception>
 
 using namespace winrt;
 using namespace Windows::ApplicationModel::Core;
@@ -41,6 +45,7 @@ using namespace Windows::UI::Core;
 using namespace Windows::Graphics::Display;
 using namespace Windows::Gaming::Input;
 namespace platform = msr::uwp;
+namespace boot = platform::boot_log;
 
 namespace {
 using namespace Windows::Storage;
@@ -194,6 +199,7 @@ class Host : public implements<Host, IFrameworkView> {
     CoreWindow::Activated_revoker focus_event;
     CoreWindow::Closed_revoker closed_event;
     CoreWindow::KeyDown_revoker key_event;
+    SystemNavigationManager::BackRequested_revoker back_event;
     DisplayInformation::DpiChanged_revoker dpi_event;
     com_ptr<ID3D12Device> device;
     com_ptr<ID3D12CommandQueue> queue;
@@ -206,6 +212,8 @@ class Host : public implements<Host, IFrameworkView> {
     UINT64 fence_value = 0;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     unsigned width = 0, height = 0;
+    double logical_dpi = 96.0;
+    bool first_frame_logged = false;
     bool visible = true, closed = false, resize = true, active = false;
     bool focused = true, suspended = false, gamepad_connected = false;
     std::vector<std::uint8_t> pixels;
@@ -217,6 +225,19 @@ class Host : public implements<Host, IFrameworkView> {
     std::uint32_t previous_buttons = 0;
     bool suppress_gamepad = false;
     unsigned frontend_width = 0, frontend_height = 0;
+
+    void update_dpi() noexcept {
+        try {
+            const double value = DisplayInformation::GetForCurrentView().LogicalDpi();
+            logical_dpi = std::isfinite(value) && value > 0.0 && value <= 1000.0 ? value : 96.0;
+        } catch (hresult_error const& error) {
+            boot::hresult("DisplayInformation.LogicalDpi; using 96 DPI", error.code());
+            logical_dpi = 96.0;
+        } catch (...) {
+            boot::write("DisplayInformation.LogicalDpi failed; using 96 DPI");
+            logical_dpi = 96.0;
+        }
+    }
 
     void load_backdrop() {
         // WIC decodes once on the CPU. Presentation remains exclusively D3D12.
@@ -246,6 +267,7 @@ class Host : public implements<Host, IFrameworkView> {
     }
 
     void prepare_runtime() {
+        boot::write("prepare_runtime: checking packaged data");
         // Inspect data without launching the runtime. Only the Start action
         // may consume the process-wide single-session latch.
         auto weak = get_weak();
@@ -261,6 +283,8 @@ class Host : public implements<Host, IFrameworkView> {
                 if (!fs::is_regular_file(game, ec)) game = fs::path(local.c_str()) / L"game.cci";
                 const bool has_game = fs::is_regular_file(game, ec);
                 const bool has_module = fs::is_regular_file(package / L"msr_aot.dll", ec);
+                boot::number("packaged AOT present", has_module);
+                boot::number("game data present", has_game);
                 unsigned fps = 60, height = 0;
                 bool mods = true;
                 std::ifstream in(settings_path());
@@ -278,10 +302,12 @@ class Host : public implements<Host, IFrameworkView> {
                             host->launcher.view.game_ready = has_game && has_module;
 #endif
                             host->resize = true;
+                            boot::write("launcher data inspection complete");
                         }
                     });
                 }
             } catch (...) {
+                boot::write("prepare_runtime worker failed");
                 try {
                     if (auto self = weak.get()) self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak] {
                         if (auto host = weak.get()) {
@@ -340,8 +366,10 @@ class Host : public implements<Host, IFrameworkView> {
         case Action::Start:
 #ifdef MSR_UWP_RUNTIME_LINKED
             if (launcher.view.game_ready) {
+                boot::write("Start selected");
                 try { if (!device) create_device(); }
-                catch (const hresult_error&) {
+                catch (const hresult_error& error) {
+                    boot::hresult("Start: create D3D12 device", error.code());
                     release_device();
                     launcher.view.message = "ERRO AO INICIAR DIRECTX 12";
                     break;
@@ -372,6 +400,7 @@ class Host : public implements<Host, IFrameworkView> {
             throw_hresult(DXGI_ERROR_DEVICE_REMOVED);
     }
     void release_device() noexcept {
+        boot::write("release D3D12 device");
 #ifdef MSR_PICA_DX12
         // In-flight compute holds its own references through fence completion.
         msr_pica_set_device(nullptr);
@@ -398,11 +427,13 @@ class Host : public implements<Host, IFrameworkView> {
         check_device();
     }
     void create_device() {
-        check_hresult(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_12_0,
-            guid_of<ID3D12Device>(), device.put_void()));
+        boot::write("D3D12CreateDevice: minimum feature level 11_0 (DX12)");
+        check_hresult(platform::dx12::create_device(nullptr, device.put()));
+        boot::write("D3D12 device created");
         D3D12_COMMAND_QUEUE_DESC q{};
         q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         check_hresult(device->CreateCommandQueue(&q, guid_of<ID3D12CommandQueue>(), queue.put_void()));
+        boot::write("D3D12 direct queue created");
         check_hresult(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
             guid_of<ID3D12CommandAllocator>(), allocator.put_void()));
         check_hresult(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.get(),
@@ -411,13 +442,15 @@ class Host : public implements<Host, IFrameworkView> {
         check_hresult(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, guid_of<ID3D12Fence>(), fence.put_void()));
         fence_event.attach(CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS));
         if (!fence_event) throw_last_error();
+        boot::write("D3D12 command resources and fence created");
 #ifdef MSR_PICA_DX12
         msr_pica_set_device(device.get());
+        boot::write("PICA DX12 device attached");
 #endif
     }
     void buffers() {
         auto b = window.Bounds();
-        const double scale = DisplayInformation::GetForCurrentView().LogicalDpi() / 96.0;
+        const double scale = logical_dpi / 96.0;
         unsigned w = std::max(1u, static_cast<unsigned>(b.Width * scale));
         unsigned h = std::max(1u, static_cast<unsigned>(b.Height * scale));
         // Resolution controls swap-chain output. PICA still renders the guest
@@ -428,12 +461,16 @@ class Host : public implements<Host, IFrameworkView> {
             h = launcher.view.output_height;
         }
         if (swap && width == w && height == h && back[0]) { resize = false; return; }
+        boot::number("swap-chain width", w);
+        boot::number("swap-chain height", h);
         if (!device) create_device();
         wait_gpu();
         back[0] = nullptr; back[1] = nullptr; upload = nullptr;
         if (swap) {
+            boot::write("ResizeBuffers begin");
             check_hresult(swap->ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0));
         } else {
+            boot::write("CreateSwapChainForCoreWindow begin");
             com_ptr<IDXGIFactory4> factory;
             check_hresult(CreateDXGIFactory2(0, guid_of<IDXGIFactory4>(), factory.put_void()));
             DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -446,6 +483,7 @@ class Host : public implements<Host, IFrameworkView> {
             check_hresult(factory->CreateSwapChainForCoreWindow(queue.get(), core.get(), &desc, nullptr, chain.put()));
             swap = chain.as<IDXGISwapChain3>();
         }
+        boot::write("swap chain ready");
         for (UINT i = 0; i < 2; ++i)
             check_hresult(swap->GetBuffer(i, guid_of<ID3D12Resource>(), back[i].put_void()));
         auto td = back[0]->GetDesc();
@@ -463,6 +501,7 @@ class Host : public implements<Host, IFrameworkView> {
         width = static_cast<unsigned>(td.Width); height = td.Height;
         pixels.resize(std::size_t(width) * height * 4);
         resize = false;
+        boot::write("presentation buffers ready");
     }
     void present_pixels() {
         // A single allocator and upload buffer are reused only after the GPU completes.
@@ -600,17 +639,24 @@ class Host : public implements<Host, IFrameworkView> {
             }
         }
         present_pixels();
+        if (!first_frame_logged) {
+            first_frame_logged = true;
+            boot::write("first frame presented");
+        }
     }
 public:
     void Initialize(CoreApplicationView const& view) {
+        boot::write("Host.Initialize");
         auto weak = get_weak();
         activated_event = view.Activated(auto_revoke, [weak](auto const&, auto const&) {
             if (auto self = weak.get()) {
+                boot::write("application activated");
                 self->active = true;
                 if (self->window) self->window.Activate();
             }
         });
         suspending_event = CoreApplication::Suspending(auto_revoke, [weak](auto const&, auto const&) {
+            boot::write("application suspending");
             if (auto self = weak.get()) {
                 self->suspended = true;
                 platform::set_pad({});
@@ -618,6 +664,7 @@ public:
             }
         });
         resuming_event = CoreApplication::Resuming(auto_revoke, [weak](auto const&, auto const&) {
+            boot::write("application resuming");
             if (auto self = weak.get()) {
                 // Resuming can arrive off the UI thread; marshal all host state changes.
                 if (self->dispatcher) self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak] {
@@ -630,6 +677,7 @@ public:
         });
     }
     void SetWindow(CoreWindow const& w) {
+        boot::write("Host.SetWindow begin");
         window = w;
         dispatcher = w.Dispatcher();
         visible = w.Visible();
@@ -666,6 +714,7 @@ public:
             }
         });
         closed_event = w.Closed(auto_revoke, [weak](auto const&, auto const&) {
+            boot::write("CoreWindow closed");
             if (auto self = weak.get()) {
                 self->closed = true;
                 platform::set_pad({});
@@ -674,17 +723,38 @@ public:
 #endif
             }
         });
-        dpi_event = DisplayInformation::GetForCurrentView().DpiChanged(auto_revoke,
-            [weak](auto const&, auto const&) {
-                if (auto self = weak.get()) self->resize = true;
-            });
+        // DisplayInformation is optional for startup. Xbox can use 96 DPI if
+        // this display service is unavailable; retain D3D12 presentation.
+        update_dpi();
+        try {
+            dpi_event = DisplayInformation::GetForCurrentView().DpiChanged(auto_revoke,
+                [weak](auto const&, auto const&) {
+                    if (auto self = weak.get()) { self->update_dpi(); self->resize = true; }
+                });
+        } catch (hresult_error const& error) {
+            boot::hresult("DPI event subscription unavailable", error.code());
+        }
+        try {
+            back_event = SystemNavigationManager::GetForCurrentView().BackRequested(auto_revoke,
+                [](auto const&, BackRequestedEventArgs const& args) {
+                    // Gamepad polling already processes B. Consume the shell
+                    // Back action so it does not return the player to Dev Home.
+                    args.Handled(true);
+                });
+        } catch (hresult_error const& error) {
+            boot::hresult("BackRequested subscription unavailable", error.code());
+        }
+        boot::write("Host.SetWindow complete");
     }
     void Load(hstring const&) {
+        boot::write("Host.Load: artwork begin");
         try { load_backdrop(); }
         catch (hresult_error const& error) {
+            boot::hresult("artwork unavailable; using fallback", error.code());
             OutputDebugStringW(L"MSR UWP: could not load mission artwork.\n");
             OutputDebugStringW(error.message().c_str());
         }
+        boot::write("Host.Load: artwork complete");
         try { prepare_runtime(); }
         catch (...) {
             launcher.view.busy = false;
@@ -692,6 +762,7 @@ public:
         }
     }
     void Run() {
+        boot::write("Host.Run entered");
         while (!closed) {
             if (visible && active && !suspended) {
                 dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -700,6 +771,7 @@ public:
                     catch (hresult_error const& error) {
                         // Removal can also surface in resize, Map, Reset, or a fence wait.
                         const HRESULT hr = error.code();
+                        boot::hresult("frame draw failed", hr);
                         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
                             (device && FAILED(device->GetDeviceRemovedReason()))) {
                             release_device();
@@ -710,10 +782,11 @@ public:
         }
     }
     void Uninitialize() {
+        boot::write("Host.Uninitialize");
         closed = true;
         activated_event.revoke(); suspending_event.revoke(); resuming_event.revoke();
         size_event.revoke(); visibility_event.revoke(); focus_event.revoke();
-        closed_event.revoke(); key_event.revoke(); dpi_event.revoke();
+        closed_event.revoke(); key_event.revoke(); dpi_event.revoke(); back_event.revoke();
         platform::set_pad({});
 #ifdef MSR_UWP_RUNTIME_LINKED
         runtime.stop();
@@ -726,15 +799,42 @@ public:
 };
 class App : public implements<App, IFrameworkViewSource> {
 public:
-    IFrameworkView CreateView() { return make<Host>(); }
+    IFrameworkView CreateView() {
+        boot::write("App.CreateView begin");
+        auto view = make<Host>();
+        boot::write("App.CreateView complete");
+        return view;
+    }
 };
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    boot::early_start();
+    boot::install_handlers();
+    boot::write("MSR UWP 0.3.1.0: wWinMain entered");
     try {
         init_apartment(apartment_type::multi_threaded);
+        boot::write("WinRT apartment initialized");
+        try {
+            const auto local = Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+            boot::bind_local_folder(local.c_str());
+        } catch (hresult_error const& error) {
+            boot::hresult("LocalFolder unavailable; keeping temp boot log", error.code());
+        }
+        boot::write("CoreApplication.Run begin");
         CoreApplication::Run(make<App>());
+        boot::write("CoreApplication.Run returned");
+        boot::close();
         return 0;
     } catch (hresult_error const& error) {
+        boot::hresult("fatal WinRT exception", error.code());
         OutputDebugStringW(error.message().c_str());
+        boot::close();
         return static_cast<int>(error.code());
+    } catch (std::exception const& error) {
+        boot::write("fatal C++ exception");
+        boot::write(error.what());
+    } catch (...) {
+        boot::write("fatal unknown exception");
     }
+    boot::close();
+    return static_cast<int>(E_FAIL);
 }

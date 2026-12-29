@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include "../pica_batch.h"
 #include "../pica_device.h"
+#include "../dx12_requirements.h"
 #include "pica_texture_cases.h"
 #include "pica_command_case.h"
 #include "pica_pack_tests.h"
@@ -177,7 +178,7 @@ int main(int argc, char**) {
         ComPtr<ID3D12Device> device;
         require(SUCCEEDED(CreateDXGIFactory2(0,IID_PPV_ARGS(&factory))),"DXGI factory");
         require(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))),"WARP adapter");
-        require(SUCCEEDED(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_12_0,IID_PPV_ARGS(&device))),"WARP D3D12");
+        require(SUCCEEDED(msr::uwp::dx12::create_device(adapter.Get(),device.GetAddressOf())),"WARP D3D12");
         require(rt_mem_init()==0,"guest memory allocation");
         msr_pica_set_device(device.Get());
         exercise();

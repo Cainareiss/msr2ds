@@ -42,7 +42,20 @@ $savedLib = $env:LIB
 try {
     $otherLibraries = @($savedLib -split ';' | Where-Object { $_ -and $_ -notmatch '(?i)[\\/]store([\\/]|$)' })
     $env:LIB = (@($desktopCrt) + $otherLibraries) -join ';'
-    Write-Host "Testing the $Configuration native PICA runtime with D3D12 WARP"
+    # Runs independently of the native runtime and fixture initialization.
+    $startupExe = Join-Path $output 'startup-graphics-tests.exe'
+    $startupArgs = @(
+        '/nologo', '/std:c++20', $crtFlag, '/EHsc', '/UNDEBUG',
+        '/D_WIN32_WINNT=0x0A00', '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN',
+        ('/Fo' + $output + '\'), ('/Fe' + $startupExe),
+        (Join-Path $PSScriptRoot 'startup_graphics_tests.cpp'),
+        '/link', '/SUBSYSTEM:CONSOLE', '/INCREMENTAL:NO', '/OPT:REF', 'd3d12.lib'
+    )
+    & $compilerPath @startupArgs
+    if ($LASTEXITCODE -ne 0) { throw "DX12 startup test build failed ($LASTEXITCODE)" }
+    & $startupExe 2>&1 | Tee-Object -FilePath (Join-Path $BuildRoot 'startup-graphics-test.log')
+    if ($LASTEXITCODE -ne 0) { throw "DX12 startup tests failed ($LASTEXITCODE)" }
+    Write-Host "Testing the $Configuration native PICA runtime with D3D12 WARP (minimum feature level 11.0)"
     & $compilerPath @arguments
     if ($LASTEXITCODE -ne 0) { throw "PICA D3D12 test build failed ($LASTEXITCODE)" }
     foreach ($tag in @('', '-unflipped')) {
