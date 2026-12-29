@@ -18,6 +18,7 @@
 #include "frame_bridge.h"
 #include "frontend.h"
 #include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Search.h>
 #ifdef MSR_PICA_DX12
 #include "pica_device.h"
 #endif

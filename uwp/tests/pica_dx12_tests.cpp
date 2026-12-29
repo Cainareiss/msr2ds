@@ -12,6 +12,7 @@
 #include "../pica_device.h"
 #include "pica_texture_cases.h"
 #include "pica_command_case.h"
+#include "pica_pack_tests.h"
 
 extern "C" uint8_t *g_mem;
 extern "C" int rt_mem_init(void);
@@ -169,7 +170,7 @@ static void exercise() {
     msr_pica_log_stats();
     std::printf("PASS %u PICA comparisons using the packaged runtime and D3D12 WARP\n",cases);
 }
-int main() {
+int main(int argc, char**) {
     try {
         ComPtr<IDXGIFactory4> factory;
         ComPtr<IDXGIAdapter> adapter;
@@ -180,7 +181,13 @@ int main() {
         require(rt_mem_init()==0,"guest memory allocation");
         msr_pica_set_device(device.Get());
         exercise();
-        return 0;
+        msr_pica_set_device(device.Get());
+        testPicaPacks(argc==1);
+        msr_pica_set_device(nullptr);
+        std::fflush(nullptr);
+        // Upstream texture workers are detached for the runtime lifetime.
+        // Let process termination reclaim them instead of destroying their locks.
+        std::_Exit(0);
     } catch (const std::exception& e) {
         std::fprintf(stderr,"PICA test failed: %s\n",e.what());
         msr_pica_set_device(nullptr);

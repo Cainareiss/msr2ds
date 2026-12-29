@@ -75,11 +75,15 @@ The **runtime-link probe** in `tests/` only returns an error from `msr_uwp_game_
 
 The themed frontend is drawn by the shared CPU renderer in `frontend.cpp` and presented by D3D12. WIC decodes the packaged `Assets/mission.png` once; the host caches the composed screen until state or dimensions change. Font masks are embedded with their [DejaVu license](third_party/DejaVu-LICENSE.txt). Neither WIC nor the font renderer introduces another graphics backend.
 
-Before starting the linked runtime, a background worker checks for `game.cci` in `ApplicationData.Current.LocalFolder` and `msr_aot.dll` in the installed package. If either is absent, the frontend displays **DADOS DO JOGO AUSENTES** and the runtime is not started. Add the required files and reopen the app. File checks do not establish that a dump or module is valid; runtime compatibility checks still apply when execution starts.
+The frontend offers **Iniciar**, **Mods**, and **Configurações** with keyboard and Xbox controller navigation. The application starts the runtime only after Iniciar is selected. It looks for `game.cci` in the installed package first, then LocalFolder, and requires the matching packaged AOT module.
 
-The frontend distinguishes an unlinked runtime, missing data, an idle linked runtime, waiting for a frame, failure and session completion. A linked library or a waiting screen is not evidence that the game has booted.
+FPS options are 30, 60, 90, 120, and 144, passed to the real runtime as `--fps=N`. Output options are Automatic, 720p, 1080p, 1440p, and 2160p. They resize the presentation swap chain. Internal PICA resolution remains native. Requested FPS depends on hardware throughput and the output refresh rate. Settings persist under LocalFolder.
 
-Set `MSRGameModule` to the player's locally generated, matching x64 UWP `msr_aot.dll` to include it in a development package. The packaged loader accepts that module name through `LoadPackagedLibrary` and retains the dump/runtime compatibility checks. No game dump, recompiled game module or signing key is included here.
+The Mods page imports unpacked folders from `MSR/mods/<name>/` and `MSR/textures/<name>/` on a removable drive. Game mods support the upstream `romfs/`, `romfs_ext/`, `code.ips` and `code.bps` formats. Texture packs use `tex1_*.png` and optional `pack.json`. Import creates each pack in a staging folder before moving it into `LocalFolder/user/mods/game` or `textures`. Existing named packs are preserved. New packs activate on the next start unless the user disables Mods in the menu. USB import still needs physical Xbox validation.
+
+PICA DX12 uses the upstream asynchronous PNG loader and legacy/new texture hash lookup. Its replacement cache is limited to 32 MiB. Replacement images are resampled to at most 1024 pixels per axis to bound uploads. UWP rejects PNGs larger than 4096 pixels per axis or 64 MiB compressed. The guest's texture bytes remain unchanged. Unsupported software-rendered draws continue to use the original textures. The PNG loader has a separate 64 MiB retention budget, and decoding workers temporarily use additional memory.
+
+Set `MSRGameModule` to the player's locally generated, matching x64 UWP `msr_aot.dll` to include it in a development package. The packaged loader accepts that module name through `LoadPackagedLibrary` and retains the dump/runtime compatibility checks. The repository and public CI contain no game dump, recompiled game module or signing key. A private local package may include the owner-provided dump and a separately generated matching module. Set `MSRGameDump` when using MSBuild to embed the dump as `game.cci`.
 
 | Purpose | Location |
 | --- | --- |

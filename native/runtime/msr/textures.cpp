@@ -264,11 +264,19 @@ std::deque<HashJob> hash_jobs;             // legacy hashes to work out (before 
 void* (*stage_make)(const u8* rgba, u32 w, u32 h) = nullptr;
 void (*stage_drop)(void* staged) = nullptr;
 std::size_t staged_bytes = 0;              // prepared and not yet taken
+#ifdef MSR_UWP_PACKAGED
+constexpr std::size_t StageBudget = 32u << 20;
+#else
 constexpr std::size_t StageBudget = 256u << 20;
+#endif
 bool sync_find = false;                    // PWR_TEXPACK_SYNC=1: legacy hashes on the GX thread, no stager (as before)
 std::list<u64> kept;                       // uploaded images still in memory, oldest first
 std::size_t kept_bytes = 0;
+#ifdef MSR_UWP_PACKAGED
+constexpr std::size_t KeptBudget = 64u << 20;
+#else
 constexpr std::size_t KeptBudget = 512u << 20;
+#endif
 std::vector<std::thread> workers;
 std::atomic<unsigned> loaded{0}, failed{0}, shrunk{0};
 // The menu's "Texture pack size" (settings.ini [native] texture_detail: 1 full, 2 half, 4 quarter), read when the packs
@@ -289,10 +297,21 @@ bool DecodePng(const fs::path& path, Image& out) {
 #ifdef MSR_HAVE_PNG
     std::ifstream file(path, std::ios::binary);
     if (!file) return false;
+#ifdef MSR_UWP_PACKAGED
+    file.seekg(0,std::ios::end);
+    auto length=file.tellg();
+    if(length<=0 || length>64*1024*1024) return false;
+    file.seekg(0,std::ios::beg);
+#endif
     std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     png_image png{};
     png.version = PNG_IMAGE_VERSION;
     if (!png_image_begin_read_from_memory(&png, bytes.data(), bytes.size())) return false;
+#ifdef MSR_UWP_PACKAGED
+    if(!png.width || !png.height || png.width>4096 || png.height>4096) {
+        png_image_free(&png); return false;
+    }
+#endif
     png.format = PNG_FORMAT_RGBA;
     std::vector<u8> rgba(PNG_IMAGE_SIZE(png));
     // A negative row stride writes the rows bottom-up: the flip Azahar applies (flip_png_files).

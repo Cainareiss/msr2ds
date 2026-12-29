@@ -34,7 +34,7 @@ $exe = Join-Path $output 'pica-dx12-tests.exe'
 $arguments = @(
     '/nologo', '/std:c++20', $crtFlag, '/EHsc', '/UNDEBUG',
     '/D_WIN32_WINNT=0x0A00', '/DNOMINMAX', '/DWIN32_LEAN_AND_MEAN',
-    ('/I' + (Split-Path -Parent $PSScriptRoot)), ('/Fo' + $output + '\'), ('/Fe' + $exe),
+    ('/I' + (Split-Path -Parent $PSScriptRoot)), ('/I' + (Join-Path $PSScriptRoot '../../src')), ('/Fo' + $output + '\'), ('/Fe' + $exe),
     (Join-Path $PSScriptRoot 'pica_dx12_tests.cpp'),
     '/link', '/SUBSYSTEM:CONSOLE', '/STACK:67108864', '/INCREMENTAL:NO', '/OPT:REF'
 ) + $libraries
@@ -45,9 +45,12 @@ try {
     Write-Host "Testing the $Configuration native PICA runtime with D3D12 WARP"
     & $compilerPath @arguments
     if ($LASTEXITCODE -ne 0) { throw "PICA D3D12 test build failed ($LASTEXITCODE)" }
-    $report = Join-Path $BuildRoot 'pica-warp.log'
-    $diagnostics = Join-Path $BuildRoot 'pica-warp-stderr.log'
-    $process = Start-Process -FilePath $exe -WorkingDirectory $output -NoNewWindow -PassThru -RedirectStandardOutput $report -RedirectStandardError $diagnostics
+    foreach ($tag in @('', '-unflipped')) {
+    $report = Join-Path $BuildRoot "pica-warp$tag.log"
+    $diagnostics = Join-Path $BuildRoot "pica-warp$tag-stderr.log"
+    $extra = @{}
+    if ($tag) { $extra.ArgumentList = '--pack-unflipped' }
+    $process = Start-Process @extra -FilePath $exe -WorkingDirectory $output -NoNewWindow -PassThru -RedirectStandardOutput $report -RedirectStandardError $diagnostics
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             $process.Kill()
@@ -58,6 +61,7 @@ try {
         Get-Content $report, $diagnostics
         if ($process.ExitCode -ne 0) { throw "PICA D3D12 tests failed ($($process.ExitCode))" }
     } finally { $process.Dispose() }
+    }
 } finally {
     $env:LIB = $savedLib
 }

@@ -197,7 +197,7 @@ struct Batch {
         for (U i=0;i<3;++i) if (bytes[i]) {
             U off=0;
             for (const auto& t : textures)
-                if (t.address==d.textures[i] && t.bytes==bytes[i]) { off=t.offset; break; }
+                if (t.address==d.textures[i] && t.bytes==bytes[i] && !std::memcmp(input.data()+t.offset,d.textures[i],bytes[i])) { off=t.offset; break; }
             if (!off) {
                 off=append(d.textures[i],bytes[i]);
                 textures.push_back({d.textures[i],bytes[i],off});

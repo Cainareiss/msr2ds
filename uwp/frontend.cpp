@@ -351,7 +351,7 @@ void render_frontend(unsigned width,unsigned height,std::vector<std::uint8_t>& p
         setting(2,"VOLTAR");
         if (!view.message.empty()) notice(view.message,view.busy?teal:ink);
         else if (view.busy) notice("IMPORTANDO ARQUIVOS...",teal);
-        else notice("TEXTURAS HD PODEM SER IMPORTADAS, MAS A APLICAÇÃO NO JOGO AINDA NÃO ESTÁ DISPONÍVEL.",steel);
+        else notice("PACOTES PNG SÃO APLICADOS PELO DX12. TEXTURAS ATÉ 1024 PX POR LADO.",steel);
     } else {
         setting(0,"LIMITE DE FPS",std::to_string(view.fps)+" FPS");
         setting(1,"RESOLUÇÃO DE SAÍDA",view.output_height?std::to_string(view.output_height)+"P":"AUTO");
