@@ -50,6 +50,10 @@ $archiver = (Get-Command lib.exe -ErrorAction Stop).Source
 $resourceCompiler = (Get-Command rc.exe -ErrorAction Stop).Source
 New-Item -ItemType Directory -Force -Path $BuildRoot | Out-Null
 & $clang --version
+# Execute the pthread/time/config primitives on the Windows runner. This small
+# console harness uses UWP API headers but is not an AppContainer or game boot.
+& (Join-Path $PSScriptRoot 'compat\test_windows.ps1') -Compiler $clang -BuildRoot (Join-Path $BuildRoot 'platform-tests')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $cmakeArgs = @("-S", "$repo\native", "-B", $BuildRoot, "-G", "Ninja",
     "-DCMAKE_TOOLCHAIN_FILE=$repo/uwp/cmake/windowsstore-clangcl.cmake",
     "-DCMAKE_BUILD_TYPE=$Configuration", "-DCMAKE_C_COMPILER=$clang", "-DCMAKE_CXX_COMPILER=$clang",

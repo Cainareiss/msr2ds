@@ -40,7 +40,9 @@ int main() {
     timespec until{}; assert(clock_gettime(CLOCK_REALTIME, &until) == 0);
     until.tv_nsec += 2000000;
     if (until.tv_nsec >= 1000000000) { until.tv_nsec -= 1000000000; ++until.tv_sec; }
-    assert(pthread_cond_timedwait(&changed, &mutex, &until) == ETIMEDOUT);
+    int wait_result;
+    do { wait_result = pthread_cond_timedwait(&changed, &mutex, &until); } while (wait_result == 0);
+    assert(wait_result == ETIMEDOUT); // legal spurious wakes retain the original deadline
     assert(pthread_mutex_unlock(&mutex) == 0);
     void *result = nullptr;
     assert(pthread_join(thread, &result) == 0 && result == reinterpret_cast<void *>(42));

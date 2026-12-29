@@ -60,6 +60,7 @@ int clock_nanosleep(clockid_t id, int flags, const timespec *duration, timespec 
     if (ns > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(ns));
     return 0;
 }
+int sched_yield(void) { std::this_thread::yield(); return 0; }
 char *msr_uwp_getenv(const char *key) {
     if (!key) return nullptr;
     auto &state = environment();

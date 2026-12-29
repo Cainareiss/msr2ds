@@ -971,7 +971,9 @@ int main(int argc, char **argv) {   /* SDL_main */
 #ifdef MSR_UWP_BRIDGE
 static MsrRuntimePaths uwp_paths;
 static int uwp_make_directory(const char *path) {
-#ifdef _WIN32
+#ifdef MSR_UWP_PACKAGED
+    const int result = msr_uwp_mkdir(path, 0700);
+#elif defined(_WIN32)
     const int result = _mkdir(path);
 #else
     const int result = mkdir(path, 0777);

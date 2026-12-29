@@ -15,9 +15,12 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL" CACHE 
 # Apply them before compiler checks and to third-party source dependencies too.
 set(CMAKE_C_FLAGS_INIT "/DWINAPI_FAMILY=WINAPI_FAMILY_APP /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00")
 set(CMAKE_CXX_FLAGS_INIT "${CMAKE_C_FLAGS_INIT}")
-set(CMAKE_EXE_LINKER_FLAGS_INIT "/APPCONTAINER")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "/APPCONTAINER")
-set(CMAKE_MODULE_LINKER_FLAGS_INIT "/APPCONTAINER")
+# CMake's Clang ABI probe deliberately clears STANDARD_LIBRARIES. Supply the
+# UWP umbrella import library as a linker default too, so that probe can link
+# the Store CRT without falling back to desktop APIs or skipping the check.
+set(CMAKE_EXE_LINKER_FLAGS_INIT "/APPCONTAINER /DEFAULTLIB:WindowsApp.lib")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "/APPCONTAINER /DEFAULTLIB:WindowsApp.lib")
+set(CMAKE_MODULE_LINKER_FLAGS_INIT "/APPCONTAINER /DEFAULTLIB:WindowsApp.lib")
 set(MSR_UWP_BRIDGE ON CACHE BOOL "Software runtime for the Direct3D 12 host")
 set(MSR_UWP_RUNTIME_LIBRARY ON CACHE BOOL "Compile the real runtime as a static library")
 

@@ -24,6 +24,7 @@ typedef int64_t msr_off_t;
 int clock_gettime(clockid_t, struct timespec *);
 int nanosleep(const struct timespec *, struct timespec *);
 int clock_nanosleep(clockid_t, int, const struct timespec *, struct timespec *);
+int sched_yield(void);
 int setenv(const char *, const char *, int);
 int unsetenv(const char *);
 int msr_uwp_mkdir(const char *, int);

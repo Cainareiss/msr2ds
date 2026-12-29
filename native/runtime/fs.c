@@ -23,7 +23,9 @@ void msr_romfs_note_read(uint64_t offset, uint64_t length);   /* msr/layered_fs.
 #include <unistd.h>
 #ifdef _WIN32
 #include <direct.h>
+#ifndef MSR_UWP_PACKAGED
 #define mkdir(path, mode) _mkdir(path)
+#endif
 #endif
 
 #define HDR(id, normal, translate) (((uint32_t)(id) << 16) | ((normal) << 6) | (translate))
