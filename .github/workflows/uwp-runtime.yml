@@ -126,6 +126,42 @@ jobs:
               throw "Package contents changed during packing for $($file.Name)"
             }
           }
+      - name: Collect the UWP x64 Visual C++ framework for sideloading
+        shell: pwsh
+        run: |
+          [xml]$manifest = Get-Content build-uwp-real-host\package\AppxManifest.xml -Raw
+          $dependency = $manifest.Package.Dependencies.PackageDependency |
+            Where-Object { $_.Name -eq 'Microsoft.VCLibs.140.00' }
+          if (-not $dependency) { throw "Missing UWP Visual C++ dependency in the generated manifest" }
+          $sdkRoots = @(
+            "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows Kits\10"
+            "${env:ProgramFiles(x86)}\Windows Kits\10"
+          )
+          $name = 'Microsoft.VCLibs.x64.14.00.appx'
+          $standard = Join-Path $sdkRoots[0] "ExtensionSDKs\Microsoft.VCLibs\14.0\AppX\Retail\x64\$name"
+          $packages = if (Test-Path -LiteralPath $standard) {
+            Get-Item -LiteralPath $standard
+          } else {
+            Get-ChildItem -Path $sdkRoots -Filter $name -File -Recurse -ErrorAction SilentlyContinue
+          }
+          $selected = $null
+          foreach ($package in $packages) {
+            $archive = [IO.Compression.ZipFile]::OpenRead($package.FullName)
+            try {
+              $reader = [IO.StreamReader]::new($archive.GetEntry('AppxManifest.xml').Open())
+              try { [xml]$framework = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } finally { $archive.Dispose() }
+            $identity = $framework.Package.Identity
+            if ($identity.Name -eq $dependency.Name -and $identity.Publisher -eq $dependency.Publisher -and
+                $identity.ProcessorArchitecture -eq 'x64' -and [version]$identity.Version -ge [version]$dependency.MinVersion) {
+              $selected = $package.FullName
+              break
+            }
+          }
+          if (-not $selected) { throw "No matching x64 $($dependency.Name) >= $($dependency.MinVersion) in the SDK" }
+          $dest = New-Item -ItemType Directory -Force -Path build-uwp-real-host\Dependencies\x64
+          Copy-Item -LiteralPath $selected -Destination $dest.FullName
+          Write-Host "Collected $($identity.Name) $($identity.Version) x64 from $selected"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -138,6 +174,7 @@ jobs:
             build-uwp-runtime/CMakeFiles/CMakeConfigureLog.yaml
             build-uwp-runtime/CMakeCache.txt
             build-uwp-real-host/bin/**
+            build-uwp-real-host/Dependencies/x64/*.appx
             build-uwp-real-host/*.msix
             uwp-real-host.binlog
             uwp-real-host-imports.txt
