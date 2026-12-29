@@ -17,6 +17,8 @@
 #include <winrt/Windows.Storage.h>
 #ifdef MSR_UWP_RUNTIME_LINKED
 #include "runtime_session.h"
+#include <filesystem>
+#include <thread>
 #endif
 #include <algorithm>
 #include <cstring>
@@ -62,6 +64,7 @@ class Host : public implements<Host, IFrameworkView> {
     platform::FrontendBackdrop backdrop;
     platform::FrontendState frontend_state{};
     bool frontend_valid = false;
+    bool game_data_missing = false;
     unsigned frontend_width = 0, frontend_height = 0;
 
     void load_backdrop() {
@@ -90,6 +93,47 @@ class Host : public implements<Host, IFrameworkView> {
         backdrop = std::move(decoded);
         frontend_valid = false;
     }
+
+#ifdef MSR_UWP_RUNTIME_LINKED
+    void prepare_runtime(hstring local, hstring installed) {
+        auto weak = get_weak();
+        // File-system metadata checks stay off the UI thread. The worker only
+        // captures paths and a weak host; starting the session stays on the UI.
+        std::thread([weak, local, installed] {
+            bool missing = true;
+            try {
+                std::error_code game_error, module_error;
+                const auto game = std::filesystem::path(local.c_str()) / L"game.cci";
+                const auto module = std::filesystem::path(installed.c_str()) / L"msr_aot.dll";
+                const bool have_game = std::filesystem::is_regular_file(game, game_error);
+                const bool have_module = std::filesystem::is_regular_file(module, module_error);
+                missing = !have_game || !have_module || game_error || module_error;
+            } catch (...) {
+                OutputDebugStringW(L"MSR UWP: could not inspect game data paths.\n");
+            }
+            try {
+                struct Apartment {
+                    Apartment() { winrt::init_apartment(apartment_type::multi_threaded); }
+                    ~Apartment() { winrt::uninit_apartment(); }
+                } apartment;
+                if (auto self = weak.get()) {
+                    self->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [weak, local, missing] {
+                        if (auto host = weak.get()) {
+                            if (host->closed) return;
+                            host->game_data_missing = missing;
+                            host->frontend_valid = false;
+                            if (missing) {
+                                OutputDebugStringW(L"MSR UWP: game.cci or packaged msr_aot.dll is missing; runtime not started.\n");
+                            } else host->runtime.start(winrt::to_string(local));
+                        }
+                    });
+                }
+            } catch (hresult_error const&) {
+                // The dispatcher can close while the file check is finishing.
+            }
+        }).detach();
+    }
+#endif
 
     void check_device() {
         check_hresult(device->GetDeviceRemovedReason());
@@ -253,10 +297,12 @@ class Host : public implements<Host, IFrameworkView> {
 #ifdef MSR_UWP_RUNTIME_LINKED
             state.runtime_linked = true;
             state.runtime_status = runtime_status;
+            state.game_data_missing = game_data_missing;
 #endif
             if (!frontend_valid || frontend_width != width || frontend_height != height ||
                 frontend_state.runtime_linked != state.runtime_linked ||
                 frontend_state.runtime_status != state.runtime_status ||
+                frontend_state.game_data_missing != state.game_data_missing ||
                 frontend_state.gamepad_connected != state.gamepad_connected ||
                 frontend_state.buttons != state.buttons) {
                 platform::render_frontend(width, height, pixels, state, &backdrop);
@@ -359,7 +405,12 @@ public:
         }
 #ifdef MSR_UWP_RUNTIME_LINKED
         const auto folder = winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
-        runtime.start(winrt::to_string(folder));
+        const auto installed = Windows::ApplicationModel::Package::Current().InstalledLocation().Path();
+        try { prepare_runtime(folder, installed); }
+        catch (std::exception const&) {
+            game_data_missing = true;
+            OutputDebugStringW(L"MSR UWP: could not start game data inspection; runtime not started.\n");
+        }
 #endif
     }
     void Run() {
@@ -381,6 +432,7 @@ public:
         }
     }
     void Uninitialize() {
+        closed = true;
         activated_event.revoke(); suspending_event.revoke(); resuming_event.revoke();
         size_event.revoke(); visibility_event.revoke(); focus_event.revoke();
         closed_event.revoke(); dpi_event.revoke();

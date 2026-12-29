@@ -31,9 +31,7 @@ void SDL_Delay(Uint32 ms) { std::this_thread::sleep_for(std::chrono::millisecond
 const char *SDL_GetBasePath(void) {
     static const std::string path = [] {
         try {
-            // RuntimeSession uses a worker thread, so initialize its WinRT apartment.
-            try { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
-            catch (const winrt::hresult_error &e) { if (e.code() != RPC_E_CHANGED_MODE) throw; }
+            // RuntimeSession initializes and owns the worker's WinRT apartment.
             auto p = winrt::to_string(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path());
             p += '\\'; return p;
         } catch (...) { return std::string{}; }

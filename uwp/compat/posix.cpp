@@ -12,20 +12,29 @@
 #include <cstring>
 #include <io.h>
 namespace {
-std::mutex environment_lock;
-std::map<std::string, char *> environment_values;
-// getenv pointers are cached by the runtime. Retain prior allocations so a
-// setting changed on another thread cannot invalidate a previously read value.
-std::vector<std::unique_ptr<char[]>> environment_storage;
+struct Environment {
+    std::mutex lock;
+    std::map<std::string, char *> values;
+    // Cached getenv pointers must survive changes on other threads.
+    std::vector<std::unique_ptr<char[]>> storage;
+};
+Environment &environment() {
+    // Other translation units can read settings during static initialization.
+    // The guest workers outlive main, so this process-owned store is never
+    // destroyed by C++ static teardown while those workers may still read it.
+    static Environment *state = new Environment;
+    return *state;
+}
 int environment_set(const char *key, const char *value, int overwrite) {
     if (!key || !*key || std::strchr(key, '=') || !value) return EINVAL;
-    std::lock_guard<std::mutex> guard(environment_lock);
-    if (!overwrite && environment_values.count(key)) return 0;
+    auto &state = environment();
+    std::lock_guard<std::mutex> guard(state.lock);
+    if (!overwrite && state.values.count(key)) return 0;
     try {
         auto bytes = std::make_unique<char[]>(std::strlen(value) + 1);
         std::memcpy(bytes.get(), value, std::strlen(value) + 1);
-        char *result = bytes.get(); environment_storage.push_back(std::move(bytes));
-        environment_values[key] = result;
+        char *result = bytes.get(); state.storage.push_back(std::move(bytes));
+        state.values[key] = result;
     } catch (...) { return ENOMEM; }
     return 0;
 }
@@ -53,16 +62,18 @@ int clock_nanosleep(clockid_t id, int flags, const timespec *duration, timespec 
 }
 char *msr_uwp_getenv(const char *key) {
     if (!key) return nullptr;
-    std::lock_guard<std::mutex> guard(environment_lock);
-    const auto found = environment_values.find(key);
-    return found == environment_values.end() ? nullptr : found->second;
+    auto &state = environment();
+    std::lock_guard<std::mutex> guard(state.lock);
+    const auto found = state.values.find(key);
+    return found == state.values.end() ? nullptr : found->second;
 }
 int setenv(const char *key, const char *value, int overwrite) {
     const int result = environment_set(key, value, overwrite); if (result) { errno = result; return -1; } return 0;
 }
 int unsetenv(const char *key) {
     if (!key || !*key || std::strchr(key, '=')) { errno = EINVAL; return -1; }
-    std::lock_guard<std::mutex> guard(environment_lock); environment_values.erase(key); return 0;
+    auto &state = environment();
+    std::lock_guard<std::mutex> guard(state.lock); state.values.erase(key); return 0;
 }
 int msr_uwp_putenv_s(const char *key, const char *value) {
     if (!value) return EINVAL;

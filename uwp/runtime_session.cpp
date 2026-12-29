@@ -4,6 +4,9 @@
 #include <thread>
 #include <vector>
 #include <utility>
+#ifdef _WIN32
+#include <winrt/base.h>
+#endif
 namespace {
 // Shared by every view/session: resetting the C bridge while old kernel workers
 // still run would corrupt their input, framebuffer and cancellation state.
@@ -23,6 +26,12 @@ void RuntimeSession::start(const std::string& folder) {
     try {
         std::thread([status, folder] {
             try {
+#ifdef _WIN32
+                struct Apartment {
+                    Apartment() { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
+                    ~Apartment() { winrt::uninit_apartment(); }
+                } apartment;
+#endif
                 std::vector<std::string> args = {"msr-uwp", "--play", "--dump",
                     folder + "\\game.cci", "--module", "msr_aot.dll",
                     "--settings", folder + "\\user\\msr\\settings.ini",

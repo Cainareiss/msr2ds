@@ -33,6 +33,11 @@ int main() {
     msr::uwp::render_frontend(1280,720,pixels,{true,1,true,0});
     assert(pixels!=failed && pixels!=pending);
     const auto waiting=pixels;
+    msr::uwp::render_frontend(1280,720,pixels,{true,0,false,0,true});
+    assert(pixels!=pending && pixels!=failed && pixels!=waiting);
+    const auto missing_data=pixels;
+    msr::uwp::render_frontend(1280,720,pixels,{true,0,false,0,false});
+    assert(pixels!=missing_data);
     msr::uwp::render_frontend(1280,720,pixels,{true,2,true,0});
     assert(pixels!=waiting);
     msr::uwp::render_frontend(1,1,pixels,{});

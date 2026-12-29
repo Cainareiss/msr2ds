@@ -10,6 +10,7 @@ struct FrontendState {
     int runtime_status = 0;
     bool gamepad_connected = false;
     std::uint32_t buttons = 0;
+    bool game_data_missing = false;
 };
 struct FrontendBackdrop {
     unsigned width = 0, height = 0;

@@ -200,7 +200,11 @@ void render_frontend(unsigned width,unsigned height,std::vector<std::uint8_t>& p
     const char* hint="SEUS ARQUIVOS DO JOGO SERAO NECESSARIOS.";
     Color status_color=amber;
     if(state.runtime_linked) {
-        if(state.runtime_status<0) {
+        if(state.game_data_missing) {
+            status="DADOS DO JOGO AUSENTES";
+            detail="GAME.CCI E O MODULO AOT SAO NECESSARIOS.";
+            hint="ADICIONE SEUS ARQUIVOS E REABRA O APP.";
+        } else if(state.runtime_status<0) {
             status="INICIALIZACAO INTERROMPIDA";
             detail="O RUNTIME ENCERROU COM ERRO.";
             hint="CONSULTE OS LOGS NA PASTA LOCAL DO APP.";

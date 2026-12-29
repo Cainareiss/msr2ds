@@ -57,7 +57,7 @@ jobs:
           path: .ci-deps/png
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
-      - name: Compile and link real runtime into UWP Direct3D 12 host
+      - name: Compile real runtime with Ninja and link UWP Direct3D 12 host
         shell: pwsh
         run: |
           $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Directory |
@@ -103,7 +103,7 @@ jobs:
           name: real-uwp-runtime-build
           path: |
             build-uwp-runtime/**/*.lib
-            build-uwp-runtime/*.binlog
+            build-uwp-runtime/*.log
             build-uwp-runtime/*.props
             build-uwp-runtime/msr-uwp-link-*.txt
             build-uwp-runtime/CMakeFiles/CMakeConfigureLog.yaml
