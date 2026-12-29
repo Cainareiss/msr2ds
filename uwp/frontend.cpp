@@ -347,7 +347,7 @@ void render_frontend(unsigned width,unsigned height,std::vector<std::uint8_t>& p
         else notice("VERIFICANDO DADOS...",steel);
     } else if (mods) {
         setting(0,"IMPORTAR DO USB");
-        setting(1,"MODS ROMFS",view.mods_enabled?"ATIVADOS":"DESATIVADOS");
+        setting(1,"MODS E TEXTURAS",view.mods_enabled?"ATIVADOS":"DESATIVADOS");
         setting(2,"VOLTAR");
         if (!view.message.empty()) notice(view.message,view.busy?teal:ink);
         else if (view.busy) notice("IMPORTANDO ARQUIVOS...",teal);

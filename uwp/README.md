@@ -87,7 +87,7 @@ Set `MSRGameModule` to the player's locally generated, matching x64 UWP `msr_aot
 
 | Purpose | Location |
 | --- | --- |
-| Decrypted game dump | `LocalFolder/game.cci` |
+| Game dump | Packaged `game.cci`, then `LocalFolder/game.cci` |
 | Writable user root | `LocalFolder/user` |
 | Settings | `LocalFolder/user/msr/settings.ini` |
 | Logs | `LocalFolder/user/logs` |
@@ -95,7 +95,7 @@ Set `MSRGameModule` to the player's locally generated, matching x64 UWP `msr_aot
 | Remembered dump path | `LocalFolder/user/msr/game-path.txt` |
 | Matching AOT module | Package file `msr_aot.dll` |
 
-The host supplies an absolute `--user-dir`; core settings, logs, saves and mod paths derive from it. An in-app file importer is not implemented. Local save code remains active even though cloud synchronization is disabled. Actual save/load behavior and non-ASCII filesystem paths still require game-level validation.
+The host supplies an absolute `--user-dir`; core settings, logs, saves and mod paths derive from it. A game-dump picker is not implemented; the Mods page imports supported data packs from removable storage. Local save code remains active even though cloud synchronization is disabled. Actual save/load behavior and non-ASCII filesystem paths still require game-level validation.
 
 ## Verification and captures
 
