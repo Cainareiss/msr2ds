@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$ZstdSource,
     [Parameter(Mandatory = $true)][string]$VulkanHeaders,
     [string]$WindowsSdkRoot = (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10"),
+    [switch]$TestPica,
     [string]$ZlibSource = "",
     [string]$PngSource = "",
     [string]$BuildRoot = (Join-Path $PSScriptRoot "..\build-uwp-runtime"),
@@ -58,6 +59,7 @@ $cmakeArgs = @("-S", "$repo\native", "-B", $BuildRoot, "-G", "Ninja",
     "-DCMAKE_TOOLCHAIN_FILE=$repo/uwp/cmake/windowsstore-clangcl.cmake",
     "-DCMAKE_BUILD_TYPE=$Configuration", "-DCMAKE_C_COMPILER=$clang", "-DCMAKE_CXX_COMPILER=$clang",
     "-DCMAKE_MAKE_PROGRAM=$ninja", "-DCMAKE_LINKER=$linker", "-DCMAKE_AR=$archiver", "-DCMAKE_RC_COMPILER=$resourceCompiler",
+    "-DMSR_FXC=$WindowsSdkRoot\bin\$WindowsSdkVersion\x64\fxc.exe"
     "-DCMAKE_SYSTEM_VERSION=$WindowsSdkVersion", "-DMSR_ZSTD_SOURCE=$ZstdSource",
     "-DMSR_VULKAN_HEADERS_INCLUDE=$VulkanHeaders/include", "-DMSR_CPPWINRT_INCLUDE=$cppwinrt")
 if ($ZlibSource) { $cmakeArgs += "-DMSR_ZLIB_SOURCE=$((Resolve-Path -LiteralPath $ZlibSource).Path)" }
@@ -100,3 +102,9 @@ try {
 } finally { $writer.Dispose() }
 Write-Host "Real UWP runtime and dependencies compiled. Host link properties: $props"
 Write-Host "Game boot, data loading and hardware behavior have not been exercised."
+
+if ($TestPica) {
+    & (Join-Path $PSScriptRoot 'tests\test_pica_dx12.ps1') -Compiler $clang -BuildRoot $BuildRoot -Configuration $Configuration 2>&1 |
+        Tee-Object -FilePath (Join-Path $BuildRoot 'pica-dx12-test.log')
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}

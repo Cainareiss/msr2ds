@@ -1,6 +1,6 @@
-/* The software PICA pipeline is authoritative in the UWP bridge. Keep the
- * renderer hooks used by GX/state/profiling without linking a graphics API.
- * Transfers return 0 so gsp.c performs its real CPU implementation. */
+/* The UWP bridge keeps the Vulkan hooks used by GX/state/profiling disabled.
+ * pica_sw.c handles vertex processing and selects D3D12 compute or CPU
+ * rasterization. Transfers return 0 so gsp.c performs them on the CPU. */
 #include "pica_int.h"
 #include "msr/msr.h"
 #include "runtime_api.h"
@@ -20,8 +20,8 @@ unsigned long long g_vk_passes, g_vk_gpu_us, g_vk_wait_us, g_vk_flush_us, g_vk_v
 unsigned long long g_vk_gpu_depth_us, g_vk_gpu_flat_us, g_vk_passes_flat;
 unsigned g_vk_target_fetches, g_vsgen_compiled, g_vsgen_failed;
 
-/* main.c's watchdog also runs in software mode; there is no Vulkan device
- * whose loss it can report. Device loss of the D3D12 host is handled there. */
+/* The watchdog has no Vulkan device to monitor. The D3D12 host and compute
+ * executor handle device removal independently. */
 const char *vk_diag_lost_where(void) { return NULL; }
 
 uint64_t prof_ns(void) {
@@ -77,8 +77,7 @@ void pica_vk_draw(const Vtx *vcache, const uint32_t *vlist_index, const uint32_t
                   const uint32_t *slots, uint32_t n, int topo) {
     (void)vcache; (void)vlist_index; (void)vlist_slot; (void)nvlist;
     (void)slots; (void)n; (void)topo;
-    /* pica_sw.c must choose its rasterizer after pica_vk_enabled() returns 0.
-     * Treat a violated contract as an error instead of silently losing draws. */
-    fputs("native: hardware draw called in the software-only runtime\n", stderr);
+    /* pica_vk_enabled() is always false. A Vulkan draw would lose work. */
+    fputs("native: unexpected Vulkan draw in the UWP bridge\n", stderr);
     abort();
 }

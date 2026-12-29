@@ -25,6 +25,9 @@
 #endif
 #include "local_coop.h"
 #include "gpu.h"
+#ifdef MSR_PICA_DX12
+#include "../../uwp/pica_batch.h"
+#endif
 #include "runtime.h"
 #include "dump.h"
 #include "release.h"
@@ -1315,6 +1318,9 @@ int main(int argc, char **argv) {
             msr_discord_tick();   /* the Metroids left, for Discord Rich Presence */
             stage_set(STAGE_MAIN, "writing the stats and the log");
             uint32_t lists, draws; pica_stats(&lists, &draws);
+#ifdef MSR_PICA_DX12
+            msr_pica_log_stats();
+#endif
             extern unsigned g_vid_acquire_fail, g_vid_present_fail, g_vid_presented; extern int g_vid_last_err;
             extern unsigned g_gsp_top_swaps; static unsigned last_swaps;
             extern double g_frame_max_ms; extern unsigned g_frame_over[3];

@@ -15,6 +15,9 @@
 #include "frame_bridge.h"
 #include "frontend.h"
 #include <winrt/Windows.Storage.h>
+#ifdef MSR_PICA_DX12
+#include "pica_device.h"
+#endif
 #ifdef MSR_UWP_RUNTIME_LINKED
 #include "runtime_session.h"
 #include <filesystem>
@@ -124,7 +127,21 @@ class Host : public implements<Host, IFrameworkView> {
                             host->frontend_valid = false;
                             if (missing) {
                                 OutputDebugStringW(L"MSR UWP: game.cci or packaged msr_aot.dll is missing; runtime not started.\n");
-                            } else host->runtime.start(winrt::to_string(local));
+                                return;
+                            }
+#ifdef MSR_PICA_DX12
+                            // The file check can finish before the first draw.
+                            // Let GX use the host device from its first batch.
+                            if (!host->device) {
+                                try { host->create_device(); }
+                                catch (hresult_error const& error) {
+                                    host->release_device();
+                                    OutputDebugStringW(error.message().c_str());
+                                    // The normal draw loop retries device creation.
+                                }
+                            }
+#endif
+                            host->runtime.start(winrt::to_string(local));
                         }
                     });
                 }
@@ -141,6 +158,10 @@ class Host : public implements<Host, IFrameworkView> {
             throw_hresult(DXGI_ERROR_DEVICE_REMOVED);
     }
     void release_device() noexcept {
+#ifdef MSR_PICA_DX12
+        // In-flight compute holds its own references through fence completion.
+        msr_pica_set_device(nullptr);
+#endif
         back[0] = nullptr; back[1] = nullptr; upload = nullptr; swap = nullptr;
         commands = nullptr; allocator = nullptr; fence = nullptr;
         queue = nullptr; device = nullptr;
@@ -176,6 +197,9 @@ class Host : public implements<Host, IFrameworkView> {
         check_hresult(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, guid_of<ID3D12Fence>(), fence.put_void()));
         fence_event.attach(CreateEventExW(nullptr, nullptr, 0, EVENT_ALL_ACCESS));
         if (!fence_event) throw_last_error();
+#ifdef MSR_PICA_DX12
+        msr_pica_set_device(device.get());
+#endif
     }
     void buffers() {
         auto b = window.Bounds();

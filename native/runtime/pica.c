@@ -4,6 +4,9 @@
  * The list is padded so every command starts 8-byte aligned. Draws are triggered by writes to 0x22E (DrawArrays)
  * and 0x22F (DrawElements). Upload ports and draws are handed to the software pipeline in pica_sw.c. */
 #include "pica_int.h"
+#ifdef MSR_PICA_DX12
+#include "../../uwp/pica_batch.h"
+#endif
 #include <stdio.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -132,10 +135,17 @@ void pica_run_buf(const uint8_t *buf, uint32_t va, uint32_t size) {
                 static int told; if (told++ < 5) fprintf(stderr, "pica: list %u: a jump to %08x (%u bytes) not taken\n", n_lists, to, n);
                 break;
             }
+#ifdef MSR_PICA_DX12
+            msr_pica_before_read(g_mem + to, n);
+#endif
             buf = g_mem + to; va = to; p = to; end = to + n;
         }
     }
     pica_sw_imm_flush();
+#ifdef MSR_PICA_DX12
+    /* Publish all rendering before the GSP worker can transfer or display it. */
+    msr_pica_flush();
+#endif
     if (pica_vk_enabled()) pica_vk_flush();
     if (dump_f) { fclose(dump_f); dump_f = NULL; }
     pthread_mutex_unlock(&P);

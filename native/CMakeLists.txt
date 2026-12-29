@@ -368,6 +368,19 @@ endif()
 # Samus Returns' features share src/msr's headers with the emulator-based build (msr/compat: the types they use).
 if(MSR_UWP_PACKAGED)
     target_include_directories(msr-native BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../uwp/compat)
+    set(PICA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../uwp")
+    set(PICA_SHADER "${CMAKE_CURRENT_BINARY_DIR}/pica_shader.h")
+    find_program(MSR_FXC fxc REQUIRED)
+    add_custom_command(OUTPUT "${PICA_SHADER}"
+        COMMAND "${MSR_FXC}" /nologo /T cs_5_1 /E main /O3 /Gis /Fh "${PICA_SHADER}"
+            /Vn g_pica_shader "${PICA_DIR}/pica_dx12.hlsl"
+        DEPENDS "${PICA_DIR}/pica_dx12.hlsl" "${PICA_DIR}/pica_fragment.hlsli"
+            "${PICA_DIR}/pica_texture.hlsli"
+        COMMENT "Compiling PICA compute shader for D3D12" VERBATIM)
+    target_compile_definitions(msr-native PRIVATE MSR_PICA_DX12)
+    target_sources(msr-native PRIVATE "${PICA_DIR}/pica_batch.cpp"
+        "${PICA_DIR}/pica_device.cpp" "${PICA_SHADER}")
+    target_link_libraries(msr-native PRIVATE d3d12)
     find_path(MSR_CPPWINRT_INCLUDE winrt/base.h)
     if(NOT MSR_CPPWINRT_INCLUDE)
         message(FATAL_ERROR "Set MSR_CPPWINRT_INCLUDE to the selected Windows SDK Include/<version>/cppwinrt directory")

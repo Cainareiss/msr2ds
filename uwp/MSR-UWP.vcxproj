@@ -65,6 +65,13 @@
       <StackReserveSize>67108864</StackReserveSize>
     </Link>
   </ItemDefinitionGroup>
+  <!-- Only the native runtime export supplies the PICA device API. -->
+  <ItemDefinitionGroup Condition="'$(MSRRuntimeProps)'!=''">
+    <ClCompile><PreprocessorDefinitions>MSR_PICA_DX12;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(MSRRuntimeProps)'!=''">
+    <ClInclude Include="pica_device.h" />
+  </ItemGroup>
   <ItemGroup Condition="'$(MSRGameModule)'!=''">
     <Content Include="$(MSRGameModule)"><Link>msr_aot.dll</Link><DeploymentContent>true</DeploymentContent></Content>
   </ItemGroup>

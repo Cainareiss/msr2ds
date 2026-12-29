@@ -1,5 +1,9 @@
 // Synchronous, sandbox-local runtime logging. Desktop pipe/process probes are excluded.
 #include "../native/runtime/log.h"
+#ifdef MSR_PICA_DX12
+#include "pica_batch.h"
+#include "pica_device.h"
+#endif
 #include <winrt/base.h>
 #include <cstdio>
 #include <cstdlib>
@@ -38,11 +42,24 @@ extern "C" int log_start(const char *directory) {
         return 0;
     } catch (...) { return -1; }
 }
-extern "C" void log_start_lines(void) { std::fprintf(stderr, "MSR packaged UWP runtime; DX12 host; software PICA; XAudio2\nlog: %s\n", log_path()); }
+extern "C" void log_start_lines(void) {
+    const char *pica = "CPU";
+#ifdef MSR_PICA_DX12
+    pica = msr_pica_available() ? "D3D12 compute device attached, CPU fallback enabled"
+                                : "CPU, awaiting D3D12 device";
+#endif
+    std::fprintf(stderr, "MSR packaged UWP runtime, D3D12 host, XAudio2\nPICA: %s\nlog: %s\n", pica, log_path());
+}
 extern "C" void log_drive(const char *, char *out, size_t n) { if (out && n) std::snprintf(out, n, "UWP application storage"); }
 extern "C" void log_tick(void) { std::fflush(stderr); }
 extern "C" void log_crash_sync(void) { std::fflush(stderr); }
-extern "C" void log_finish(const char *how) { std::fprintf(stderr, "exit: %s\n", how ? how : "unknown"); std::fflush(stderr); }
+extern "C" void log_finish(const char *how) {
+#ifdef MSR_PICA_DX12
+    msr_pica_log_stats();
+#endif
+    std::fprintf(stderr, "exit: %s\n", how ? how : "unknown");
+    std::fflush(stderr);
+}
 extern "C" char *log_read_text(const char *path) {
     if (!path) return nullptr;
     FILE *f = nullptr;

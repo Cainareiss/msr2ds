@@ -66,7 +66,7 @@ jobs:
             Select-Object -First 1 -ExpandProperty Name
           if (-not $sdk) { throw "Windows SDK was not found" }
           & ./uwp/build_runtime.ps1 -WindowsSdkVersion $sdk -ZstdSource .ci-deps/zstd `
-            -VulkanHeaders .ci-deps/vulkan -ZlibSource .ci-deps/zlib -PngSource .ci-deps/png
+            -VulkanHeaders .ci-deps/vulkan -ZlibSource .ci-deps/zlib -PngSource .ci-deps/png -TestPica
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $props = Join-Path $env:GITHUB_WORKSPACE 'build-uwp-runtime\msr-uwp-runtime-Release.props'
           $out = "$env:GITHUB_WORKSPACE\build-uwp-real-host\bin\"

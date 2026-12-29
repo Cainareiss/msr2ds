@@ -14,6 +14,10 @@
 
 #include "state.h"
 #include "msr/msr.h"
+#ifdef MSR_PICA_DX12
+#include "../../uwp/pica_batch.h"
+static const MsrPicaDraw *replay_draw;
+#endif
 #define R(i) pica_regs[i]
 
 /* ---------------- shader state ---------------- */
@@ -459,8 +463,8 @@ static const uint8_t mx[8] = { 0, 1, 4, 5, 16, 17, 20, 21 }, my[8] = { 0, 2, 8, 
 const int pica_tex_bpp[14] = { 32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8 };
 static const int etc_mod[8][2] = { { 2, 8 }, { 5, 17 }, { 9, 29 }, { 13, 42 }, { 18, 60 }, { 24, 80 }, { 33, 106 }, { 47, 183 } };
 
-static uint32_t etc_texel(uint32_t blk, int x, int y, int alpha) {
-    uint64_t v = (uint64_t)rd32(blk + (alpha ? 8 : 0)) | (uint64_t)rd32(blk + (alpha ? 12 : 4)) << 32;
+static uint32_t etc_texel(const uint8_t *blk, int x, int y, int alpha) {
+    uint64_t v; memcpy(&v, blk + (alpha ? 8 : 0), sizeof v);
     uint32_t hi = (uint32_t)(v >> 32), lo = (uint32_t)v;
     int flip = hi & 1, diff = (hi >> 1) & 1, sub = flip ? (y >= 2) : (x >= 2);
     int r, g, b;
@@ -477,12 +481,12 @@ static uint32_t etc_texel(uint32_t blk, int x, int y, int alpha) {
     r += d; g += d; b += d;
     r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
     int a = 255;
-    if (alpha) { uint64_t am = (uint64_t)rd32(blk) | (uint64_t)rd32(blk + 4) << 32; a = (int)((am >> (k * 4)) & 15) * 17; }
+    if (alpha) { uint64_t am; memcpy(&am, blk, sizeof am); a = (int)((am >> (k * 4)) & 15) * 17; }
     return (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | (uint32_t)a << 24;
 }
 
 /* texel at memory coordinates (x, y), RGBA8 packed r | g<<8 | b<<16 | a<<24 */
-uint32_t pica_texel(uint32_t addr, int fmt, int w, int x, int y) {
+static uint32_t texel_from(const uint8_t *addr, int fmt, int w, int x, int y) {
     if (fmt == 12 || fmt == 13) {
         int bs = fmt == 13 ? 16 : 8;
         uint32_t tile = (uint32_t)((y / 8) * (w / 8) + x / 8), sub = (uint32_t)(((y & 7) / 4) * 2 + (x & 7) / 4);
@@ -490,23 +494,29 @@ uint32_t pica_texel(uint32_t addr, int fmt, int w, int x, int y) {
     }
     uint32_t i = mx[x & 7] + my[y & 7] + (uint32_t)(x & ~7) * 8 + (uint32_t)(y & ~7) * (uint32_t)w;
     int bpp = pica_tex_bpp[fmt];
-    uint32_t p = addr + i * (uint32_t)bpp / 8, v; int r, g, b, a = 255;
+    const uint8_t *p = addr + i * (uint32_t)bpp / 8; uint32_t v; int r, g, b, a = 255;
+    uint16_t packed = 0;
+    if (fmt >= 2 && fmt <= 6) memcpy(&packed, p, sizeof packed);
     switch (fmt) {
-    case 0: return (uint32_t)rd8(p + 3) | rd8(p + 2) << 8 | rd8(p + 1) << 16 | rd8(p) << 24;
-    case 1: return (uint32_t)rd8(p + 2) | rd8(p + 1) << 8 | rd8(p) << 16 | 0xff000000u;
-    case 2: v = rd16(p); r = (v >> 11) * 255 / 31; g = (v >> 6 & 31) * 255 / 31; b = (v >> 1 & 31) * 255 / 31; a = (v & 1) * 255; break;
-    case 3: v = rd16(p); r = (v >> 11) * 255 / 31; g = (v >> 5 & 63) * 255 / 63; b = (v & 31) * 255 / 31; break;
-    case 4: v = rd16(p); r = (v >> 12) * 17; g = (v >> 8 & 15) * 17; b = (v >> 4 & 15) * 17; a = (v & 15) * 17; break;
-    case 5: v = rd16(p); r = g = b = (int)(v >> 8); a = (int)(v & 0xff); break;
-    case 6: v = rd16(p); r = (int)(v >> 8); g = (int)(v & 0xff); b = 0; break;
-    case 7: r = g = b = (int)rd8(p); break;
-    case 8: r = g = b = 0; a = (int)rd8(p); break;
-    case 9: v = rd8(p); r = g = b = (int)(v >> 4) * 17; a = (int)(v & 15) * 17; break;
-    case 10: v = rd8(p); r = g = b = (int)((i & 1) ? v >> 4 : v & 15) * 17; break;
-    case 11: v = rd8(p); r = g = b = 0; a = (int)((i & 1) ? v >> 4 : v & 15) * 17; break;
+    case 0: return (uint32_t)p[3] | ((uint32_t)p[2]) << 8 | ((uint32_t)p[1]) << 16 | (uint32_t)p[0] << 24;
+    case 1: return (uint32_t)p[2] | ((uint32_t)p[1]) << 8 | (uint32_t)p[0] << 16 | 0xff000000u;
+    case 2: v = packed; r = (v >> 11) * 255 / 31; g = (v >> 6 & 31) * 255 / 31; b = (v >> 1 & 31) * 255 / 31; a = (v & 1) * 255; break;
+    case 3: v = packed; r = (v >> 11) * 255 / 31; g = (v >> 5 & 63) * 255 / 63; b = (v & 31) * 255 / 31; break;
+    case 4: v = packed; r = (v >> 12) * 17; g = (v >> 8 & 15) * 17; b = (v >> 4 & 15) * 17; a = (v & 15) * 17; break;
+    case 5: v = packed; r = g = b = (int)(v >> 8); a = (int)(v & 0xff); break;
+    case 6: v = packed; r = (int)(v >> 8); g = (int)(v & 0xff); b = 0; break;
+    case 7: r = g = b = (int)p[0]; break;
+    case 8: r = g = b = 0; a = (int)p[0]; break;
+    case 9: v = (uint32_t)p[0]; r = g = b = (int)(v >> 4) * 17; a = (int)(v & 15) * 17; break;
+    case 10: v = (uint32_t)p[0]; r = g = b = (int)((i & 1) ? v >> 4 : v & 15) * 17; break;
+    case 11: v = (uint32_t)p[0]; r = g = b = 0; a = (int)((i & 1) ? v >> 4 : v & 15) * 17; break;
     default: return 0xffff00ffu;
     }
     return (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | (uint32_t)a << 24;
+}
+
+uint32_t pica_texel(uint32_t addr, int fmt, int w, int x, int y) {
+    return texel_from(g_mem + addr, fmt, w, x, y);
 }
 
 /* One ETC1 block (8 bytes, or 16 with ETC1A4's alpha first), all 16 texels as etc_texel gives them, c[x * 4 + y]: what
@@ -630,7 +640,11 @@ static C4 sample(int unit, float u, float v) {
     uint32_t dim = R(dimr[unit]), par = R(parr[unit]);
     int h = (int)(dim & 0x7ff), w = (int)((dim >> 16) & 0x7ff), fmt = (int)(R(fmtr[unit]) & 15);
     uint32_t addr = pa_to_va(R(addrr[unit]) << 3);
-    if (!w || !h || !addr || fmt > 13) return (C4){ 1, 1, 1, 1 };
+    const uint8_t *src = addr ? g_mem + addr : NULL;
+#ifdef MSR_PICA_DX12
+    if (replay_draw) src = replay_draw->textures[unit];
+#endif
+    if (!w || !h || !src || fmt > 13) return (C4){ 1, 1, 1, 1 };
     int ws = (int)((par >> 12) & 7), wt = (int)((par >> 8) & 7), lin = (par >> 1) & 1;
     float fs = u * (float)w, ft = v * (float)h;
     if (lin) { fs -= 0.5f; ft -= 0.5f; }
@@ -640,7 +654,7 @@ static C4 sample(int unit, float u, float v) {
     float fx = fs - (float)s0, fy = ft - (float)t0;
     for (int j = 0; j < taps; j++) for (int i = 0; i < taps; i++) {
         int x = wrap(s0 + i, w, ws), y = wrap(t0 + j, h, wt);
-        C4 c = (x < 0 || y < 0) ? unpack(R(bordr[unit])) : unpack(pica_texel(addr, fmt, w, x, h - 1 - y));
+        C4 c = (x < 0 || y < 0) ? unpack(R(bordr[unit])) : unpack(texel_from(src, fmt, w, x, h - 1 - y));
         float wgt = lin ? (i ? fx : 1 - fx) * (j ? fy : 1 - fy) : 1;
         out.r += c.r * wgt; out.g += c.g * wgt; out.b += c.b * wgt; out.a += c.a * wgt;
     }
@@ -921,8 +935,12 @@ static float fog_factor(float depth) {
 
 /* ---------------- triangles ---------------- */
 #define NA 18
+#ifdef MSR_PICA_DX12
+typedef MsrScreenVertex SV;
+#else
 typedef struct { float x, y, z, iw; float a[NA]; } SV;   /* screen vertex; a = col rgba, uv0, uv1, uv2, tw, quat, view (all /w) */
 
+#endif
 static int cull_mode;
 unsigned long long g_sw_clip_plane[7];
 unsigned long long g_sw_tri_in, g_sw_tri_drawn, g_sw_px_cov, g_sw_px_zfail, g_sw_px_afail, g_sw_px_written;
@@ -1317,6 +1335,83 @@ void pica_room_fog_finish(uint32_t from) {
     for (int k = 0; k < 2; k++) if (rfog[k].due && rfog[k].cbuf == from) room_fog_draw(k);
 }
 
+#ifdef MSR_PICA_DX12
+/* The command-list lock excludes other PICA draws. A failing batch may be
+   drained while preparing the next draw, so preserve its complete raster state. */
+void msr_pica_replay(const MsrPicaDraw *d) {
+    const uint32_t old_w = fb_w, old_h = fb_h, old_c = cbuf, old_d = dbuf;
+    const int old_cf = cfmt, old_df = dfmt, old_cull = cull_mode;
+    const MsrPicaDraw *previous = replay_draw;
+    uint32_t regs[0x300], fog[128], light[24][256];
+    memcpy(regs, pica_regs, sizeof regs);
+    memcpy(pica_regs, d->regs, sizeof regs);
+    if (d->fog) { memcpy(fog, fog_lut, sizeof fog); memcpy(fog_lut, d->fog, sizeof fog); }
+    if (d->light) { memcpy(light, light_lut, sizeof light); memcpy(light_lut, d->light, sizeof light); }
+    fb_w = d->width; fb_h = d->height; cfmt = (int)d->cfmt; dfmt = (int)d->dfmt;
+    cbuf = (uint32_t)(d->color - g_mem); dbuf = d->depth ? (uint32_t)(d->depth - g_mem) : 0;
+    cull_mode = (int)(R(0x040) & 3);
+    replay_draw = d;
+    for (size_t i = 0; i < d->triangles; ++i) {
+        const SV *v = d->vertices + 3 * i;
+        raster(v, v + 1, v + 2, 0, 1);
+    }
+    replay_draw = previous;
+    fb_w = old_w; fb_h = old_h; cbuf = old_c; dbuf = old_d;
+    cfmt = old_cf; dfmt = old_df; cull_mode = old_cull;
+    memcpy(pica_regs, regs, sizeof regs);
+    if (d->fog) memcpy(fog_lut, fog, sizeof fog);
+    if (d->light) memcpy(light_lut, light, sizeof light);
+}
+
+/* Check the entire span in the bank selected by pa_to_va, including
+   index/stride arithmetic in 64 bits before computing host pointers. */
+static int mapped_span(uint32_t base, uint64_t bytes) {
+    if (base >= VA_VRAM && base < VA_VRAM + 0x00600000u)
+        return bytes <= VA_VRAM + 0x00600000u - base;
+    return base >= VA_LINEAR && base < VA_LINEAR + 0x08000000u &&
+           bytes <= VA_LINEAR + 0x08000000u - base;
+}
+
+static int vertex_reads(uint32_t lo, uint32_t hi) {
+    for (int l = 0; l < 12; ++l) {
+        uint32_t ch = R(0x205 + 3 * l), count = ch >> 28, stride = (ch >> 16) & 255;
+        if (!count) continue;
+        uint32_t base = vtx_va(R(0x203 + 3 * l));
+        /* A component or padding slot occupies at most 16 bytes, including
+           alignment. Zero stride still reads the first record. */
+        uint64_t first = (uint64_t)lo * stride, end = (uint64_t)hi * stride + count * 16u;
+        if (!mapped_span(base, end)) return 0;
+        msr_pica_before_read(g_mem + base + first, (size_t)(end - first));
+    }
+    return 1;
+}
+
+static int submit_screen_tris(void) {
+    static const uint32_t dimr[] = { 0x82, 0x92, 0x9a }, fmtr[] = { 0x8e, 0x96, 0x9e };
+    const int depth = ((R(0x114) | R(0x115)) & 3) != 0;
+    /* Include the entire last Morton tile for software-only unaligned targets. */
+    const uint32_t pixels = ((fb_w + 7u) & ~7u) * ((fb_h + 7u) & ~7u);
+    if (!mapped_span(cbuf, pixels * (cfmt == 0 ? 4u : cfmt == 1 ? 3u : 2u)) ||
+        (depth && !mapped_span(dbuf, pixels * (dfmt == 0 ? 2u : dfmt == 3 ? 4u : 3u)))) {
+        msr_pica_flush();
+        return 1; /* A malformed target cannot be safely rasterized on either path. */
+    }
+    MsrPicaDraw d = { fb_w, fb_h, (uint32_t)cfmt, (uint32_t)dfmt, g_mem + cbuf,
+        depth ? g_mem + dbuf : NULL, pica_regs, fog_lut, &light_lut[0][0], { NULL }, tris, ntris };
+    for (int u = 0; u < 3; ++u) {
+        if (!(R(0x80) & (1u << u))) continue;
+        uint32_t dim = R(dimr[u]), w = (dim >> 16) & 2047u, h = dim & 2047u, fmt = R(fmtr[u]) & 15u;
+        uint32_t va = pa_to_va(R(dimr[u] + 3) << 3);
+        if (!va || !w || !h || fmt > 13) continue;
+        uint32_t bytes = ((w + 7u) & ~7u) * ((h + 7u) & ~7u) * (uint32_t)pica_tex_bpp[fmt] / 8u;
+        if (!mapped_span(va, bytes)) { msr_pica_flush(); return 1; }
+        d.textures[u] = g_mem + va;
+    }
+    /* A rejected submission drains earlier work before software rasterization. */
+    return msr_pica_submit(&d);
+}
+#endif
+
 unsigned long long g_gs_draws;   /* draws with the geometry shader stage enabled (not implemented) */
 void pica_sw_draw(int indexed) {
     {   /* PWR_SKIP=<first>-<last>: drop those draws of every game frame (counted from each top-screen swap), to find
@@ -1350,14 +1445,29 @@ void pica_sw_draw(int indexed) {
     uint32_t ibase = vtx_va(ib & 0x0fffffff);
     int idx16 = (int)(ib >> 31), topo = (int)((R(0x25E) >> 8) & 3);
     if (n > 65536) return;
+#ifdef MSR_PICA_DX12
+    uint32_t lo = UINT32_MAX, hi = 0;
+    if (indexed && n) {
+        size_t bytes = (size_t)n * (idx16 ? 2u : 1u);
+        if (!mapped_span(ibase, bytes)) { msr_pica_flush(); return; }
+        msr_pica_before_read(g_mem + ibase, bytes);
+    }
+#endif
     static uint32_t idx[65536];   /* cache slot of each vertex in draw order */
     if (++draw_stamp == 0) { memset(vstamp, 0, sizeof vstamp); draw_stamp = 1; }
     nvlist = 0;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t v = indexed ? (idx16 ? rd16(ibase + 2 * i) : rd8(ibase + i)) : first + i, slot = indexed ? v : i;
+#ifdef MSR_PICA_DX12
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+#endif
         idx[i] = slot;
         if (vstamp[slot] != draw_stamp) { vstamp[slot] = draw_stamp; vlist_index[nvlist] = v; vlist_slot[nvlist++] = slot; }
     }
+#ifdef MSR_PICA_DX12
+    if (!imm_active && n && !vertex_reads(lo, hi)) { msr_pica_flush(); return; }
+#endif
     const int ui = pica_top_ui();
     if (!ui) room_fog_see(NULL, NULL, 0);
     if (pica_vk_enabled() && pica_vk_gpu_vs() && pica_vk_vs_ready() && !ui) { draw_debug(n, topo, idx, 0); pica_vk_draw(NULL, vlist_index, vlist_slot, nvlist, idx, n, topo); return; }
@@ -1372,6 +1482,9 @@ void pica_sw_draw(int indexed) {
     else if (topo == 2) { for (uint32_t i = 2; i < n; i++) triangle(V(0), V(i - 1), V(i)); }
     else { for (uint32_t i = 0; i + 2 < n; i += 3) triangle(V(i), V(i + 1), V(i + 2)); }
     #undef V
+#ifdef MSR_PICA_DX12
+    if (ntris && submit_screen_tris()) return;
+#endif
     if (ntris) pool_run(job_raster);
 }
 

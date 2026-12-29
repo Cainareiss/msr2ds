@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Software-PICA scanout backend for the UWP frame bridge. No window or GPU is
-// owned by the guest runtime. The host consumes the published RGBA frame.
+// CPU scanout reads guest memory after PICA rasterization (D3D12 compute or
+// CPU). The UWP host owns the swap chain and presents the published RGBA frame.
 #include "gpu.h"
 #include "input.h"
 #include "runtime_api.h"
