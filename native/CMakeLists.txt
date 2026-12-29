@@ -473,7 +473,11 @@ if(MSR_ZLIB_SOURCE AND NOT TARGET ZLIB::ZLIB)
     add_subdirectory(${MSR_ZLIB_SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/zlib EXCLUDE_FROM_ALL)
     add_library(ZLIB::ZLIB ALIAS zlibstatic)
     set(ZLIB_FOUND TRUE)
-    set(ZLIB_INCLUDE_DIR ${MSR_ZLIB_SOURCE} CACHE PATH "" FORCE)
+    # zlib generates zconf.h in its build directory. FindZLIB/libpng's custom
+    # header-generation command expects one include directory with both public
+    # headers, rather than the source target's transitive include directories.
+    configure_file(${MSR_ZLIB_SOURCE}/zlib.h ${CMAKE_CURRENT_BINARY_DIR}/zlib/zlib.h COPYONLY)
+    set(ZLIB_INCLUDE_DIR ${CMAKE_CURRENT_BINARY_DIR}/zlib CACHE PATH "" FORCE)
     set(ZLIB_LIBRARY zlibstatic CACHE STRING "" FORCE)
 elseif(NOT MSR_UWP_PACKAGED)
     find_package(ZLIB)

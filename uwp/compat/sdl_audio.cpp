@@ -19,15 +19,16 @@ struct SDL_AudioStream final : IXAudio2VoiceCallback {
     void *user{};
     std::atomic<bool> running{false};
     bool paused{true};
-    void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
-    void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
-    void STDMETHODCALLTYPE OnStreamEnd() override {}
-    void STDMETHODCALLTYPE OnBufferStart(void *) override {}
-    void STDMETHODCALLTYPE OnLoopEnd(void *) override {}
-    void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) override { running.store(false); }
-    void STDMETHODCALLTYPE OnBufferEnd(void *context) override {
+    void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) noexcept override {}
+    void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() noexcept override {}
+    void STDMETHODCALLTYPE OnStreamEnd() noexcept override {}
+    void STDMETHODCALLTYPE OnBufferStart(void *) noexcept override {}
+    void STDMETHODCALLTYPE OnLoopEnd(void *) noexcept override {}
+    void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) noexcept override { running.store(false); }
+    void STDMETHODCALLTYPE OnBufferEnd(void *context) noexcept override {
         static_cast<Block *>(context)->busy.store(false);
-        if (running.load()) callback(user, this, 2048, 2048);
+        try { if (running.load()) callback(user, this, 2048, 2048); }
+        catch (...) { running.store(false); } // exceptions must never cross the XAudio2 callback ABI
     }
     ~SDL_AudioStream() {
         running.store(false);

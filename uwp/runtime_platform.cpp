@@ -3,6 +3,12 @@
 #include <fileapifromapp.h>
 #include <winrt/Windows.System.h>
 #include <string>
+#include <thread>
+
+extern "C" int msr_platform_cpu_threads(void) {
+    const unsigned count = std::thread::hardware_concurrency();
+    return count ? static_cast<int>(count) : 1;
+}
 
 extern "C" uint64_t msr_platform_memory_limit(void) {
     try { return winrt::Windows::System::MemoryManager::AppMemoryUsageLimit(); }

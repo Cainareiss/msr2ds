@@ -3,6 +3,7 @@
 # UWP project generator does not install a ClangCL platform toolset wrapper.
 # clang-cl itself supports the MSVC ABI, SDK headers and the runtime's GNU C.
 set(CMAKE_SYSTEM_NAME WindowsStore)
+set(CMAKE_SYSTEM_PROCESSOR AMD64)
 if(NOT CMAKE_SYSTEM_VERSION)
     set(CMAKE_SYSTEM_VERSION 10.0)
 endif()

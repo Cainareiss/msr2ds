@@ -7,6 +7,9 @@
 #include "kernel.h"
 #include "release.h"
 #include "runtime.h"
+#ifdef MSR_UWP_PACKAGED
+#include "../../uwp/runtime_platform.h"
+#endif
 #include "state.h"
 #include <pthread.h>
 #include <stdarg.h>
@@ -1143,7 +1146,9 @@ void k_sleep_ns(int64_t ns) {
 }
 
 int k_cpu_threads(void) {
-#if defined(_WIN32) && !defined(MSR_UWP_PACKAGED)
+#ifdef MSR_UWP_PACKAGED
+    return msr_platform_cpu_threads();
+#elif defined(_WIN32)
     DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
     return n ? (int)n : 1;
 #else
