@@ -2,7 +2,7 @@
 # The host is an existing MSBuild project. Export the complete native library
 # closure in a plain-text file; build_runtime.ps1 writes escaped MSBuild XML.
 set(MSR_UWP_LINK_ITEMS "$<TARGET_FILE:msr-native>" "$<TARGET_FILE:msr_native_imgui>"
-    "$<TARGET_FILE:msr_zstd>" "$<TARGET_FILE:msr_uwp_platform>" "WindowsApp.lib" "xaudio2.lib")
+    "$<TARGET_FILE:msr_zstd>" "$<TARGET_FILE:msr_uwp_platform>" "WindowsApp.lib" "xaudio2.lib" "d3d12.lib")
 if(TARGET zlibstatic)
     list(APPEND MSR_UWP_LINK_ITEMS "$<TARGET_FILE:zlibstatic>")
 endif()

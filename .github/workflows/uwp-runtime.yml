@@ -99,6 +99,33 @@ jobs:
             throw "The linked runtime still imports an unsupported desktop service"
           }
           Write-Host "Direct imports checked. This does not replace AppContainer or hardware execution tests."
+      - name: Pack and verify unsigned UWP x64 development MSIX
+        shell: pwsh
+        run: |
+          $sdkBin = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory |
+            Where-Object { $_.Name -match '^10\.0\.\d+\.0$' -and (Test-Path (Join-Path $_ 'x64\makeappx.exe')) } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $makeappx = Join-Path $sdkBin.FullName 'x64\makeappx.exe'
+          $hostDir = (Get-ChildItem build-uwp-real-host\bin -Filter MSR-UWP.exe -File -Recurse).DirectoryName
+          $stage = (New-Item -ItemType Directory -Path build-uwp-real-host\package).FullName
+          foreach ($item in 'MSR-UWP.exe','AppxManifest.xml','resources.pri') {
+            Copy-Item (Join-Path $hostDir $item) $stage
+          }
+          Copy-Item uwp\Assets $stage -Recurse
+          $notices = New-Item -ItemType Directory -Path (Join-Path $stage 'third_party')
+          Copy-Item uwp\third_party\DejaVu-LICENSE.txt, native\LICENSE, license.txt $notices.FullName
+          $msix = Join-Path $env:GITHUB_WORKSPACE 'build-uwp-real-host\MSR-UWP-PICA-DX12-x64-unsigned.msix'
+          & $makeappx pack /d $stage /p $msix /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $verify = Join-Path $env:RUNNER_TEMP 'msr-verify'
+          & $makeappx unpack /p $msix /d $verify /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($file in Get-ChildItem $stage -File -Recurse) {
+            $copy = Join-Path $verify ([IO.Path]::GetRelativePath($stage,$file.FullName))
+            if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $copy).Hash) {
+              throw "Package contents changed during packing for $($file.Name)"
+            }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -111,6 +138,7 @@ jobs:
             build-uwp-runtime/CMakeFiles/CMakeConfigureLog.yaml
             build-uwp-runtime/CMakeCache.txt
             build-uwp-real-host/bin/**
+            build-uwp-real-host/*.msix
             uwp-real-host.binlog
             uwp-real-host-imports.txt
           if-no-files-found: warn

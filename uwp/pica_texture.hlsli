@@ -52,54 +52,61 @@ uint txSpread(uint c)
 
 float4 txTexel(uint baseWord, uint fmt, uint width, uint x, uint y)
 {
-    if (fmt >= 12u) return txEtc(baseWord, fmt, width, x, y);
+    float4 color = 0;
     uint i = txSpread(x) + 2u * txSpread(y) + (x & ~7u) * 8u + (y & ~7u) * width;
-    if (fmt == 0u) return unpackRGBA(word(baseWord + i)).wzyx;
-    if (fmt == 1u) {
-        // RGB8 may straddle two words. At the right edge all three accesses
-        // remain within the uploaded texture, including the very last texel.
+    [branch] if (fmt >= 12u) {
+        color = txEtc(baseWord, fmt, width, x, y);
+    } else if (fmt == 0u) {
+        color = unpackRGBA(word(baseWord + i)).wzyx;
+    } else if (fmt == 1u) {
+        // An RGB8 texel can straddle a word boundary.
         uint b = i * 3u;
-        return float4(txByte(baseWord, b + 2u), txByte(baseWord, b + 1u),
-                      txByte(baseWord, b), 255u) / 255.0f;
-    }
-    uint4 c;
-    if (fmt < 7u) {
-        uint p = (word(baseWord + (i >> 1)) >> ((i & 1u) * 16u)) & 65535u;
-        // Guest RGB5/6 use truncation to eight bits before filtering.
-        if (fmt == 2u) {
-            c = uint4(((p >> 11) * 255u) / 31u, (((p >> 6) & 31u) * 255u) / 31u,
-                      (((p >> 1) & 31u) * 255u) / 31u, (p & 1u) * 255u);
-        } else if (fmt == 3u) {
-            c = uint4(((p >> 11) * 255u) / 31u, (((p >> 5) & 63u) * 255u) / 63u,
-                      ((p & 31u) * 255u) / 31u, 255u);
-        } else if (fmt == 4u) {
-            c = (uint4(p >> 12, p >> 8, p >> 4, p) & 15u) * 17u;
-        } else if (fmt == 5u) {
-            c = uint4(p >> 8, p >> 8, p >> 8, p & 255u);
-        } else {
-            c = uint4(p >> 8, p & 255u, 0u, 255u);
-        }
-    } else if (fmt < 10u) {
-        uint q = txByte(baseWord, i);
-        if (fmt == 7u) c = uint4(q, q, q, 255u);
-        else if (fmt == 8u) c = uint4(0u, 0u, 0u, q);
-        else c = uint4(q >> 4, q >> 4, q >> 4, q & 15u) * 17u;
+        color = float4(txByte(baseWord, b + 2u), txByte(baseWord, b + 1u),
+                       txByte(baseWord, b), 255u) / 255.0f;
     } else {
-        uint nibble = ((txByte(baseWord, i >> 1) >> ((i & 1u) * 4u)) & 15u) * 17u;
-        c = fmt == 10u ? uint4(nibble, nibble, nibble, 255u) : uint4(0u, 0u, 0u, nibble);
+        uint4 c = 0;
+        if (fmt < 7u) {
+            uint p = (word(baseWord + (i >> 1)) >> ((i & 1u) * 16u)) & 65535u;
+            // Guest RGB5/6 use truncation to eight bits before filtering.
+            if (fmt == 2u) {
+                c = uint4(((p >> 11) * 255u) / 31u, (((p >> 6) & 31u) * 255u) / 31u,
+                          (((p >> 1) & 31u) * 255u) / 31u, (p & 1u) * 255u);
+            } else if (fmt == 3u) {
+                c = uint4(((p >> 11) * 255u) / 31u, (((p >> 5) & 63u) * 255u) / 63u,
+                          ((p & 31u) * 255u) / 31u, 255u);
+            } else if (fmt == 4u) {
+                c = (uint4(p >> 12, p >> 8, p >> 4, p) & 15u) * 17u;
+            } else if (fmt == 5u) {
+                c = uint4(p >> 8, p >> 8, p >> 8, p & 255u);
+            } else {
+                c = uint4(p >> 8, p & 255u, 0u, 255u);
+            }
+        } else if (fmt < 10u) {
+            uint q = txByte(baseWord, i);
+            if (fmt == 7u) c = uint4(q, q, q, 255u);
+            else if (fmt == 8u) c = uint4(0u, 0u, 0u, q);
+            else c = uint4(q >> 4, q >> 4, q >> 4, q & 15u) * 17u;
+        } else {
+            uint nibble = ((txByte(baseWord, i >> 1) >> ((i & 1u) * 4u)) & 15u) * 17u;
+            c = fmt == 10u ? uint4(nibble, nibble, nibble, 255u) : uint4(0u, 0u, 0u, nibble);
+        }
+        color = float4(c) / 255.0f;
     }
-    return float4(c) / 255.0f;
+    return color;
 }
 
 int txWrap(int coord, int extent, uint mode)
 {
-    if (mode == 0u) return clamp(coord, 0, extent - 1);
-    if (mode == 1u) return (coord < 0 || coord >= extent) ? -1 : coord;
-    // Positive modulo even for negative coordinates. Avoid signed remainder,
-    // whose behavior on mixed-sign operands is not portable across HLSL compilers.
-    uint period = uint(extent) * (mode == 3u ? 2u : 1u);
-    uint m = (coord < 0) ? period - 1u - (uint(~coord) % period) : (uint(coord) % period);
-    return int(m >= uint(extent) ? period - 1u - m : m);
+    int result = coord;
+    if (mode == 0u) result = clamp(coord, 0, extent - 1);
+    else if (mode == 1u) result = (coord < 0 || coord >= extent) ? -1 : coord;
+    else {
+        // Positive modulo even for negative coordinates. Avoid signed remainder.
+        uint period = uint(extent) * (mode == 3u ? 2u : 1u);
+        uint m = (coord < 0) ? period - 1u - (uint(~coord) % period) : (uint(coord) % period);
+        result = int(m >= uint(extent) ? period - 1u - m : m);
+    }
+    return result;
 }
 
 float4 sampleUnit(uint state, uint unit, float2 uv)
@@ -109,25 +116,27 @@ float4 sampleUnit(uint state, uint unit, float2 uv)
     uint width = (dims >> 16) & 0x7ffu, height = dims & 0x7ffu;
     uint fmt = regAt(state, dimReg + (unit == 0u ? 12u : 4u)) & 15u;
     uint baseWord = regAt(state, 768u + unit);
-    if (baseWord == 0u || width == 0u || height == 0u || fmt > 13u) return float4(1, 1, 1, 1);
-    uint params = regAt(state, dimReg + 1u);
-    uint sMode = (params >> 12) & 7u, tMode = (params >> 8) & 7u;
-    bool bilinear = (params & 2u) != 0u;
-    float2 pos = uv * float2(width, height) - (bilinear ? 0.5f : 0.0f);
-    int2 origin = int2(floor(pos));
-    float2 fracPos = pos - float2(origin);
-    float4 sum = 0;
-    // A single loop avoids replicating format decoders in the DXBC for
-    // each tap. Filter and wrap modes are uniform across a draw.
-    [loop] for (uint tap = 0u; tap < (bilinear ? 4u : 1u); ++tap) {
-        int x = txWrap(origin.x + int(tap & 1u), int(width), sMode);
-        int y = txWrap(origin.y + int(tap >> 1), int(height), tMode);
-        float4 color;
-        [branch] if (x < 0 || y < 0) color = unpackRGBA(regAt(state, dimReg - 1u));
-        else color = txTexel(baseWord, fmt, width, uint(x), height - 1u - uint(y));
-        float weight = bilinear ? ((tap & 1u) != 0u ? fracPos.x : 1.0f - fracPos.x)
-                                * ((tap & 2u) != 0u ? fracPos.y : 1.0f - fracPos.y) : 1.0f;
-        sum += color * weight;
+    float4 sum = 1;
+    [branch] if (baseWord && width && height && fmt <= 13u) {
+        uint params = regAt(state, dimReg + 1u);
+        uint sMode = (params >> 12) & 7u, tMode = (params >> 8) & 7u;
+        bool bilinear = (params & 2u) != 0u;
+        float2 pos = uv * float2(width, height) - (bilinear ? 0.5f : 0.0f);
+        int2 origin = int2(floor(pos));
+        float2 fracPos = pos - float2(origin);
+        sum = 0;
+        // A single loop avoids replicating format decoders in the DXBC for
+        // each tap. Filter and wrap modes are uniform across a draw.
+        [loop] for (uint tap = 0u; tap < (bilinear ? 4u : 1u); ++tap) {
+            int x = txWrap(origin.x + int(tap & 1u), int(width), sMode);
+            int y = txWrap(origin.y + int(tap >> 1), int(height), tMode);
+            float4 color;
+            [branch] if (x < 0 || y < 0) color = unpackRGBA(regAt(state, dimReg - 1u));
+            else color = txTexel(baseWord, fmt, width, uint(x), height - 1u - uint(y));
+            float weight = bilinear ? ((tap & 1u) != 0u ? fracPos.x : 1.0f - fracPos.x)
+                                    * ((tap & 2u) != 0u ? fracPos.y : 1.0f - fracPos.y) : 1.0f;
+            sum += color * weight;
+        }
     }
     return sum;
 }

@@ -1,10 +1,25 @@
 # MSR UWP / Xbox — runtime integration
 
-This experimental port uses **Direct3D 12 exclusively** for presentation. The tree contains a UWP build path for the actual native runtime, a platform compatibility layer, and a themed host. This document describes the implementation; it does **not** assert that the current Windows build, package installation or game boot has passed. Consult the logs for the exact commit being tested.
+The experimental Xbox port uses **Direct3D 12** for PICA rasterization and presentation. The UWP host and the native runtime share the same D3D12 device. The portable Linux build exercises the CPU reference path.
+
+## Graphics pipeline
+
+The packaged build enables `MSR_PICA_DX12`. The Windows SDK's FXC compiler builds [pica_dx12.hlsl](pica_dx12.hlsl) into the runtime at build time. No shader compiler or secondary graphics backend is required on the console.
+
+1. The CPU executes the guest vertex program, assembles primitives, clips them and projects them into screen coordinates in [pica_sw.c](../native/runtime/pica_sw.c).
+2. [pica_batch.cpp](pica_batch.cpp) snapshots registers, textures, vertices and lookup tables. It bins triangles into 8 × 8 tiles in submission order. Compatible draws share a dispatch. Framebuffer changes, overlapping guest reads and command-list completion drain the batch.
+3. [pica_device.cpp](pica_device.cpp) submits the packed buffers to a D3D12 compute queue. Each shader thread processes one pixel, including perspective interpolation, three texture units, six TEV stages, lighting, fog, alpha, depth, stencil and blending. The shader writes packed Morton-order color and depth data.
+4. After a fence completes, the runtime copies the result into guest memory for GSP transfers. The headless scanout adapter publishes frames to the host. The host presents the top screen with D3D12 and sends controller state back to the runtime.
+
+The batch has limits of 512 draws, 65,536 binned triangles, 1,048,576 tile references and 32 MiB of input. Unsupported layouts such as RGB8 render targets, unaligned surfaces, render-to-texture feedback and oversized draws use the CPU. Invalid guest memory ranges are rejected. If a dispatch fails, the CPU replays the saved state before processing later draws. The WARP adapter is selected explicitly in the Windows tests only.
+
+### Verification and performance
+
+Pass `-TestPica` to [build_runtime.ps1](build_runtime.ps1) to link the [D3D12 tests](tests/pica_dx12_tests.cpp) against the same packaged runtime library. They run synthetic cases on Windows WARP and compare output bytes against the CPU renderer, checking completed dispatch counters to detect silent fallback. Hardware performance, Xbox deployment and game boot require separate testing.
+
+On the console, inspect the cumulative `PICA DX12` log entries. `draws`, `triangles` and `batches` count completed GPU work. `software` counts rejected submissions and `replay` counts previously queued draws recovered by the CPU. `sync-us` measures elapsed CPU time inside the dispatch, including uploads, fence wait and readback. `transfer-bytes` counts the packet plus both directions of surface traffic. These transfers and CPU vertex processing can still limit frame rate.
 
 ## Runtime and platform architecture
-
-`MSR_UWP_BRIDGE=ON` selects the software PICA renderer and the headless scanout adapter. The runtime publishes CPU-rendered frames through the bridge; the UWP host uploads BGRA pixels using a D3D12 queue, resource transitions and a fence. Xbox controller snapshots travel in the opposite direction. Vulkan/OpenGL renderers, shader compilation steps and the desktop launcher are excluded from this configuration.
 
 A `WindowsStore` build additionally selects `MSR_UWP_PACKAGED` and builds `msr-native` as a static library. Its platform services are implemented in [`compat/`](compat/):
 
@@ -37,7 +52,7 @@ $sdk = "10.0.26100.0"
 ./uwp/build_runtime.ps1 -WindowsSdkVersion $sdk `
   -ZstdSource C:/src/zstd -VulkanHeaders C:/src/Vulkan-Headers `
   -ZlibSource C:/src/zlib -PngSource C:/src/libpng `
-  -BuildRoot ./build-uwp-runtime
+  -BuildRoot ./build-uwp-runtime -TestPica
 
 $props = (Resolve-Path ./build-uwp-runtime/msr-uwp-runtime-Release.props).Path
 msbuild uwp/MSR-UWP.vcxproj /m /t:Rebuild `
@@ -46,7 +61,9 @@ msbuild uwp/MSR-UWP.vcxproj /m /t:Rebuild `
   /p:GenerateAppxPackageOnBuild=false /p:AppxPackageSigningEnabled=false
 ```
 
-The script exports the actual runtime library and its complete link dependencies to `msr-uwp-runtime-Release.props`. The host imports this file through `MSRRuntimeProps`. Manual `MSRRuntimeLibrary` and `MSRRuntimeDependencies` remain available, but the exported props avoid accidentally omitting a dependency. The standalone host project also builds without a linked runtime.
+The real-runtime CI also packs and unpacks an unsigned x64 development MSIX and checks its contents against the staging directory. It contains the host and linked runtime. A matching packaged AOT module and user-provided data are needed for gameplay.
+
+The script exports the actual runtime library and its complete link dependencies to `msr-uwp-runtime-Release.props`. The host imports this file through `MSRRuntimeProps`. Use this props file to activate the host’s shared compute device. Manual library parameters are reserved for the link probe. The standalone host project also builds without a linked runtime.
 
 The **runtime-link probe** in `tests/` only returns an error from `msr_uwp_game_main`. It checks the optional host linkage path, not the real runtime. Do not package it as the game runtime. The real-runtime build workflow does not use this probe.
 
@@ -104,7 +121,7 @@ The separate Linux software-runtime check can build the full native executable a
 
 ## Remaining validation and implementation
 
-- Compile/link the real runtime and dependencies under the selected UWP SDK and pass the final import audit. Inspect the current commit's CI results; source-level compatibility work alone is insufficient.
+- Check the current commit’s WindowsStore build, WARP comparison results, import audit and MSIX packaging logs. Measure frame time and readback cost on Xbox Series S hardware.
 - Build and package a matching game AOT module, install a signed development package, and verify dump loading and game boot. No successful Xbox hardware execution is established by the frontend or portable tests.
 - Presentation currently fits the raw **400 × 240 top LCD** to the window. Bottom-screen data updates compositor/menu classification, but its pixels and the compositor's quads are not presented. Widescreen composition, bottom-screen display and touch UI remain unfinished.
 - Validate audible playback, timing, filesystem persistence and the memory budget during actual game execution.

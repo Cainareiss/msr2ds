@@ -11,16 +11,17 @@ struct Fragment {
 };
 
 float4 tevSource(uint src, Fragment f, float4 previous, float4 bufferColor, float4 constantColor) {
-    if (src == 0) return f.primary;
-    if (src == 1) return f.diffuse;
-    if (src == 2) return f.specular;
-    if (src == 3) return f.tex0;
-    if (src == 4) return f.tex1;
-    if (src == 5) return f.tex2;
-    if (src == 13) return bufferColor;
-    if (src == 14) return constantColor;
-    if (src == 15) return previous;
-    return 0;
+    float4 result = 0;
+    if (src == 0) result = f.primary;
+    else if (src == 1) result = f.diffuse;
+    else if (src == 2) result = f.specular;
+    else if (src == 3) result = f.tex0;
+    else if (src == 4) result = f.tex1;
+    else if (src == 5) result = f.tex2;
+    else if (src == 13) result = bufferColor;
+    else if (src == 14) result = constantColor;
+    else if (src == 15) result = previous;
+    return result;
 }
 
 float4 tevOperand(uint stage, uint src, uint ops, uint slot, Fragment f,
@@ -44,14 +45,15 @@ float4 tevOperand(uint stage, uint src, uint ops, uint slot, Fragment f,
 }
 
 float4 combine(uint op, float4 a, float4 b, float4 c) {
-    if (op == 1) return a * b;
-    if (op == 2) return a + b;
-    if (op == 3) return a + b - 0.5;
-    if (op == 4) return a * c + b * (1 - c);
-    if (op == 5) return a - b;
-    if (op == 8) return a * b + c;
-    if (op == 9) return (a + b) * c;
-    return a;
+    float4 result = a;
+    if (op == 1) result = a * b;
+    else if (op == 2) result = a + b;
+    else if (op == 3) result = a + b - 0.5;
+    else if (op == 4) result = a * c + b * (1 - c);
+    else if (op == 5) result = a - b;
+    else if (op == 8) result = a * b + c;
+    else if (op == 9) result = (a + b) * c;
+    return result;
 }
 
 float4 runTEV(uint state, Fragment f) {
@@ -124,14 +126,16 @@ float fogFactor(uint state, float z) {
 }
 
 uint lightingSamplers(uint cfg) {
-    if (cfg == 0) return 0x41;
-    if (cfg == 1) return 0x48;
-    if (cfg == 2) return 0x43;
-    if (cfg == 3) return 0x0b;
-    if (cfg == 4) return 0x73;
-    if (cfg == 5) return 0x79;
-    if (cfg == 6 || cfg == 7) return 0x4b;
-    return cfg == 8 ? 0x7b : 0;
+    uint result = 0;
+    if (cfg == 0) result = 0x41;
+    else if (cfg == 1) result = 0x48;
+    else if (cfg == 2) result = 0x43;
+    else if (cfg == 3) result = 0x0b;
+    else if (cfg == 4) result = 0x73;
+    else if (cfg == 5) result = 0x79;
+    else if (cfg == 6 || cfg == 7) result = 0x4b;
+    else if (cfg == 8) result = 0x7b;
+    return result;
 }
 
 struct LightInputs {

@@ -1352,7 +1352,8 @@ void msr_pica_replay(const MsrPicaDraw *d) {
     cull_mode = (int)(R(0x040) & 3);
     replay_draw = d;
     for (size_t i = 0; i < d->triangles; ++i) {
-        const SV *v = d->vertices + 3 * i;
+        SV v[3]; /* The batch stores snapshots as raw words. */
+        memcpy(v, (const uint8_t *)d->vertices + i * sizeof v, sizeof v);
         raster(v, v + 1, v + 2, 0, 1);
     }
     replay_draw = previous;

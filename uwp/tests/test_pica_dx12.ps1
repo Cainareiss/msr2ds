@@ -45,7 +45,9 @@ try {
     Write-Host "Testing the $Configuration native PICA runtime with D3D12 WARP"
     & $compilerPath @arguments
     if ($LASTEXITCODE -ne 0) { throw "PICA D3D12 test build failed ($LASTEXITCODE)" }
-    $process = Start-Process -FilePath $exe -WorkingDirectory $output -NoNewWindow -PassThru
+    $report = Join-Path $BuildRoot 'pica-warp.log'
+    $diagnostics = Join-Path $BuildRoot 'pica-warp-stderr.log'
+    $process = Start-Process -FilePath $exe -WorkingDirectory $output -NoNewWindow -PassThru -RedirectStandardOutput $report -RedirectStandardError $diagnostics
     try {
         if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
             $process.Kill()
@@ -53,6 +55,7 @@ try {
             throw "PICA D3D12 tests exceeded ${TimeoutSeconds}s"
         }
         $process.WaitForExit()
+        Get-Content $report, $diagnostics
         if ($process.ExitCode -ne 0) { throw "PICA D3D12 tests failed ($($process.ExitCode))" }
     } finally { $process.Dispose() }
 } finally {

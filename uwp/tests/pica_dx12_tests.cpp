@@ -5,11 +5,13 @@
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 #include <array>
+#include <utility>
 #include <cstdlib>
 #include <stdexcept>
 #include "../pica_batch.h"
 #include "../pica_device.h"
 #include "pica_texture_cases.h"
+#include "pica_command_case.h"
 
 extern "C" uint8_t *g_mem;
 extern "C" int rt_mem_init(void);
@@ -73,10 +75,44 @@ static void exercise() {
     require(d.color[0]!=17 && d.color[span-1]!=uint8_t((span-1)*173+63*5+17),"no color writes");
     for (U fmt : {2,3,4}) {
         d.cfmt=fmt;
-        check(fmt==2?"RGB565":fmt==3?"RGBA5551":"RGBA4");
+        check(fmt==2?"RGBA5551":fmt==3?"RGB565":"RGBA4");
     }
     d.cfmt=0;
     testTextures(d,r,v,g_mem+0x14000000,check);
+    {
+        const auto saved = regs;
+        // Vary the perspective divisor and vertex colors across the diagonal.
+        MsrScreenVertex backup[6];
+        std::memcpy(backup,v,sizeof v);
+        for (auto& a : v) {
+            a.iw = a.x > 0 ? 0.5f : 1.f;
+            a.a[0] = a.iw * a.y / 16;
+            a.a[1] = a.iw * a.x / 16;
+            a.a[2] = 0.5f * a.iw;
+            a.a[3] = a.iw;
+        }
+        check("perspective color gradient",1);
+        r[0xe0]=0x3300;
+        r[0xc0]=0xe000e0; r[0xc2]=0x10001; r[0xc3]=0xf077aa88;
+        r[0xc8]=0xef00ef; r[0xca]=0x10002; r[0xcb]=0xb9295760;
+        r[0xd0]=0xedf0edf; r[0xd2]=0x40004; r[0xd3]=0x75849ba0;
+        r[0xd8]=0xef00ef; r[0xda]=0x10001; r[0xdb]=0xefe9acbc;
+        r[0xf0]=0xef00ef; r[0xf2]=0x20002; r[0xf3]=0x17340519;
+        r[0xf8]=0xef00ef; r[0xfa]=0x10001; r[0xfb]=0xa1b2c3d4;
+        check("six TEV stages and delayed combiner buffer",1);
+        regs=saved;
+        std::memcpy(v,backup,sizeof v);
+        std::swap(v[4],v[5]);
+        r[0x40]=1; check("clockwise culling");
+        r[0x40]=2; check("counterclockwise culling");
+        std::memcpy(v,backup,sizeof v);
+        regs=saved;
+        r[0x6d]=0; r[0x107]=0x1f41; r[0x114]=r[0x115]=3;
+        for (auto& a : v) { a.z=0.125f; a.iw=0.5f; }
+        check("W buffer D16");
+        regs=saved;
+        std::memcpy(v,backup,sizeof v);
+    }
     r[0x65]=1; r[0x66]=0x20003; r[0x67]=0xc000c;
     check("scissor"); r[0x65]=0;
     r[0x104]=0xff61;
@@ -118,6 +154,8 @@ static void exercise() {
     msr_pica_before_read(d.color+span-1,1);
     require(msr_pica_completed_batches()==before+1 && msr_pica_completed_draws()==draws+2,"batch or alias detection");
     compare("ordered multi-draw and guest alias",0);
+    testPicaCommandList();
+    const auto completed=msr_pica_completed_draws();
     r[0x80]=1; r[0x82]=0x100010;
     d.textures[0]=d.color;
     require(!msr_pica_submit(&d),"feedback must be rejected");
@@ -126,7 +164,7 @@ static void exercise() {
     require(msr_pica_submit(&d)!=0,"device loss setup");
     msr_pica_set_device(nullptr);
     msr_pica_flush();
-    require(msr_pica_completed_draws()==draws+2 && !msr_pica_available(),"device loss accounting");
+    require(msr_pica_completed_draws()==completed && !msr_pica_available(),"device loss accounting");
     compare("CPU replay after device detachment",0);
     msr_pica_log_stats();
     std::printf("PASS %u PICA comparisons using the packaged runtime and D3D12 WARP\n",cases);

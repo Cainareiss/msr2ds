@@ -2,7 +2,7 @@
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
  xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap mp">
-  <Identity Name="Cainareiss.MsrUwp" Publisher="CN=Cainareiss" Version="0.1.0.0" />
+  <Identity Name="Cainareiss.MsrUwp" Publisher="CN=Cainareiss" Version="0.2.0.0" />
   <mp:PhoneIdentity PhoneProductId="f8a8f925-b54a-4047-81c8-a7a7c8f5136f" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties><DisplayName>MSR UWP Preview</DisplayName><PublisherDisplayName>Cainareiss</PublisherDisplayName><Logo>Assets\StoreLogo.png</Logo></Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" /></Dependencies>

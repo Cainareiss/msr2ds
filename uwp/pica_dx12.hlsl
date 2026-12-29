@@ -18,31 +18,34 @@ float4 unpackRGBA(uint v) {
 #include "pica_fragment.hlsli"
 
 float4 colorUnpack(uint fmt, uint v) {
-    if (fmt == 0) return unpackRGBA(v).wzyx;
-    if (fmt == 2)
-        return float4(v >> 11, (v >> 6) & 31, (v >> 1) & 31, v & 1) / float4(31, 31, 31, 1);
-    if (fmt == 3)
-        return float4(v >> 11, (v >> 5) & 63, v & 31, 1) / float4(31, 63, 31, 1);
-    return float4(uint4(v >> 12, v >> 8, v >> 4, v) & 15u) / 15.0;
+    float4 result = 0;
+    if (fmt == 0) result = unpackRGBA(v).wzyx;
+    else if (fmt == 2) result = float4(v >> 11, (v >> 6) & 31, (v >> 1) & 31, v & 1) / float4(31, 31, 31, 1);
+    else if (fmt == 3) result = float4(v >> 11, (v >> 5) & 63, v & 31, 1) / float4(31, 63, 31, 1);
+    else result = float4(uint4(v >> 12, v >> 8, v >> 4, v) & 15u) / 15.0;
+    return result;
 }
 
 uint colorPack(uint fmt, float4 color) {
     uint4 v = uint4(color * 255.0 + 0.5);
-    if (fmt == 0) return (v.r << 24) | (v.g << 16) | (v.b << 8) | v.a;
-    if (fmt == 2) return ((v.r >> 3) << 11) | ((v.g >> 3) << 6) | ((v.b >> 3) << 1) | (v.a >> 7);
-    if (fmt == 3) return ((v.r >> 3) << 11) | ((v.g >> 2) << 5) | (v.b >> 3);
-    return ((v.r >> 4) << 12) | ((v.g >> 4) << 8) | ((v.b >> 4) << 4) | (v.a >> 4);
+    uint result = 0;
+    if (fmt == 0) result = (v.r << 24) | (v.g << 16) | (v.b << 8) | v.a;
+    else if (fmt == 2) result = ((v.r >> 3) << 11) | ((v.g >> 3) << 6) | ((v.b >> 3) << 1) | (v.a >> 7);
+    else if (fmt == 3) result = ((v.r >> 3) << 11) | ((v.g >> 2) << 5) | (v.b >> 3);
+    else result = ((v.r >> 4) << 12) | ((v.g >> 4) << 8) | ((v.b >> 4) << 4) | (v.a >> 4);
+    return result;
 }
 
 bool comparePica(uint op, float a, float b) {
-    if (op == 0) return false;
-    if (op == 1) return true;
-    if (op == 2) return a == b;
-    if (op == 3) return a != b;
-    if (op == 4) return a < b;
-    if (op == 5) return a <= b;
-    if (op == 6) return a > b;
-    return a >= b;
+    bool result = false;
+    if (op == 1) result = true;
+    else if (op == 2) result = a == b;
+    else if (op == 3) result = a != b;
+    else if (op == 4) result = a < b;
+    else if (op == 5) result = a <= b;
+    else if (op == 6) result = a > b;
+    else if (op == 7) result = a >= b;
+    return result;
 }
 uint stencilOp(uint packedZ, uint op, uint reference, uint mask) {
     uint old = packedZ >> 24, v = old;
@@ -57,32 +60,35 @@ uint stencilOp(uint packedZ, uint op, uint reference, uint mask) {
 }
 
 float4 blendFactor(uint factor, float4 src, float4 dst, float4 k) {
-    if (factor == 0) return 0;
-    if (factor == 2) return src;
-    if (factor == 3) return 1.0 - src;
-    if (factor == 4) return dst;
-    if (factor == 5) return 1.0 - dst;
-    if (factor == 6) return src.aaaa;
-    if (factor == 7) return 1.0 - src.aaaa;
-    if (factor == 8) return dst.aaaa;
-    if (factor == 9) return 1.0 - dst.aaaa;
-    if (factor == 10) return k;
-    if (factor == 11) return 1.0 - k;
-    if (factor == 12) return k.aaaa;
-    if (factor == 13) return 1.0 - k.aaaa;
-    if (factor == 14) return float4(min(src.aaa, 1.0 - dst.aaa), 1.0);
-    return 1;
+    float4 result = 1;
+    if (factor == 0) result = 0;
+    else if (factor == 2) result = src;
+    else if (factor == 3) result = 1.0 - src;
+    else if (factor == 4) result = dst;
+    else if (factor == 5) result = 1.0 - dst;
+    else if (factor == 6) result = src.aaaa;
+    else if (factor == 7) result = 1.0 - src.aaaa;
+    else if (factor == 8) result = dst.aaaa;
+    else if (factor == 9) result = 1.0 - dst.aaaa;
+    else if (factor == 10) result = k;
+    else if (factor == 11) result = 1.0 - k;
+    else if (factor == 12) result = k.aaaa;
+    else if (factor == 13) result = 1.0 - k.aaaa;
+    else if (factor == 14) result = float4(min(src.aaa, 1.0 - dst.aaa), 1.0);
+    return result;
 }
 
 float4 blendEquation(uint eq, float4 src, float4 dst, float4 sf, float4 df) {
-    if (eq == 1) return saturate(src * sf - dst * df);
-    if (eq == 2) return saturate(dst * df - src * sf);
-    if (eq == 3) return min(src, dst);
-    if (eq == 4) return max(src, dst);
-    return saturate(src * sf + dst * df);
+    float4 result = saturate(src * sf + dst * df);
+    if (eq == 1) result = saturate(src * sf - dst * df);
+    else if (eq == 2) result = saturate(dst * df - src * sf);
+    else if (eq == 3) result = min(src, dst);
+    else if (eq == 4) result = max(src, dst);
+    return result;
 }
 
 uint outputColor(uint state, uint fmt, uint packed, float4 color, uint mask) {
+    uint result = packed;
     float4 old = colorUnpack(fmt, packed);
     if (regAt(state, 0x100) & 256) {
         uint bl = regAt(state, 0x101);
@@ -95,14 +101,17 @@ uint outputColor(uint state, uint fmt, uint packed, float4 color, uint mask) {
                        blendEquation((bl >> 8) & 7, color, old, sf, df).a);
     } else {
         uint logic = regAt(state, 0x102) & 15;
-        if (logic == 6) return packed;
-        if (logic == 0) color = 0;
+        if (logic == 6) mask = 0;
+        else if (logic == 0) color = 0;
     }
-    if (!(mask & 1)) color.r = old.r;
-    if (!(mask & 2)) color.g = old.g;
-    if (!(mask & 4)) color.b = old.b;
-    if (!(mask & 8)) color.a = old.a;
-    return colorPack(fmt, color);
+    if (mask != 0) {
+        if (!(mask & 1)) color.r = old.r;
+        if (!(mask & 2)) color.g = old.g;
+        if (!(mask & 4)) color.b = old.b;
+        if (!(mask & 8)) color.a = old.a;
+        result = colorPack(fmt, color);
+    }
+    return result;
 }
 
 // Each CPU-transformed vertex contains x,y,z,1/w followed by 18 attributes
